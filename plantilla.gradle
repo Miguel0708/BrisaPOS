@@ -1,0 +1,49 @@
+// Genera una plantilla independiente de los inventarios de cada tienda.
+def outputDir = layout.buildDirectory.dir("plantilla")
+android.sourceSets.main.assets.srcDir(outputDir)
+def plantilla = tasks.register("generarPlantilla") {
+    outputs.file(outputDir.map { it.file("Inventario-Brisa.xlsx") })
+    doLast {
+        def file = outputDir.get().file("Inventario-Brisa.xlsx").asFile
+        file.parentFile.mkdirs()
+        def data = [
+          ['SKU','Nombre','Categoría','Código de barras','Costo C$','Precio C$','Existencias','Stock mínimo'],
+          ['0001','Ejemplo A','Demo','0000000000017',75.50,110,20,5],
+          ['0002','Ejemplo B','Demo','',10,15,12,3],
+          ['0003','Ejemplo C','Demo','',8,12,14,2]
+        ]
+        def sheet = new StringWriter()
+        new groovy.xml.MarkupBuilder(sheet).worksheet(xmlns:'http://schemas.openxmlformats.org/spreadsheetml/2006/main') {
+            cols { col(min:1,max:8,width:21,customWidth:1) }
+            sheetData {
+                data.eachWithIndex { values,i ->
+                    row(r:i+1) {
+                        values.eachWithIndex { value,j ->
+                            def ref = 'ABCDEFGH'[j] + (i+1)
+                            if(value instanceof Number) c(r:ref,t:'n') { v(value.toString()) }
+                            else c(r:ref,t:'str') { v(value) }
+                        }
+                    }
+                }
+            }
+        }
+        def rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+        def parts = [
+          '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+          '_rels/.rels': """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>""",
+          'xl/workbook.xml': """<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${rel}"><sheets><sheet name="Inventario" sheetId="1" r:id="rId1"/></sheets></workbook>""",
+          'xl/_rels/workbook.xml.rels': """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""",
+          'xl/worksheets/sheet1.xml': sheet.toString()
+        ]
+        new java.util.zip.ZipOutputStream(file.newOutputStream()).withCloseable { zip ->
+            parts.each { name,xml ->
+                def entry = new java.util.zip.ZipEntry(name)
+                entry.time = 0
+                zip.putNextEntry(entry)
+                zip.write(xml.getBytes('UTF-8'))
+                zip.closeEntry()
+            }
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn plantilla }

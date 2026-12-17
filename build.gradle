@@ -1,0 +1,38 @@
+buildscript {
+ repositories { google(); mavenCentral() }
+ dependencies {
+ classpath 'com.android.tools.build:gradle:8.7.3'
+ classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.24'
+ }
+}
+apply plugin:'com.android.application'
+apply plugin:'org.jetbrains.kotlin.android'
+apply plugin:'kotlin-kapt'
+repositories { google(); mavenCentral() }
+android {
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+ kotlinOptions { jvmTarget="17" }
+ namespace 'ni.brisa'
+ compileSdk 35
+ buildToolsVersion '35.0.0'
+ defaultConfig { minSdk 26; targetSdk 35; versionCode 9; versionName '4.0' }
+ buildTypes { debug { debuggable false } }
+ buildFeatures { compose true }
+ composeOptions { kotlinCompilerExtensionVersion '1.5.14' }
+ testOptions.unitTests.includeAndroidResources=true
+}
+dependencies {
+ implementation files('libs/zxing.jar')
+ implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+ implementation 'com.google.mlkit:text-recognition:16.0.1'
+ implementation 'com.google.mlkit:barcode-scanning:17.3.0'
+ implementation 'androidx.activity:activity-compose:1.9.2'
+ implementation 'androidx.compose.material3:material3:1.2.1'
+ implementation 'androidx.compose.material:material-icons-core:1.6.8'
+ implementation 'androidx.room:room-runtime:2.6.1'
+ kapt 'androidx.room:room-compiler:2.6.1'
+ testImplementation 'androidx.compose.ui:ui-test-junit4:1.6.8'
+ testImplementation 'junit:junit:4.13.2'
+ testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+apply from: 'plantilla.gradle'

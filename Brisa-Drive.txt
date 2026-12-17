@@ -1,0 +1,220 @@
+// Brisa POS 4.0 · Pegar en Extensiones > Apps Script de una hoja privada.
+const HEAD = ['SKU','Nombre','Categoría','Código de barras','Costo C$','Precio C$','Existencias','Stock mínimo']
+const META = '_Brisa32'
+const TABLES = ['Ventas','Gastos','Cierres']
+const SOURCE = '00000000-0000-0000-0000-000000000032'
+function check(ok,msg) { if(!ok) throw new Error(msg) }
+function id() { return Utilities.getUuid().toLowerCase() }
+function prepararBrisa() {
+  const ss=SpreadsheetApp.getActiveSpreadsheet()
+  const props=PropertiesService.getScriptProperties()
+  const saved=props.getProperties()
+  check(!saved.file || saved.file===ss.getId(),'Usa un proyecto nuevo para esta hoja.')
+  const candidates=ss.getSheets().filter(s=>s.getMaxColumns()>=8 && JSON.stringify(s.getRange(1,1,1,8).getValues()[0])===JSON.stringify(HEAD))
+  check(candidates.length===1,'Se necesita una única pestaña con los ocho encabezados originales en A1:H1.')
+  const tab=candidates[0]
+  if(!saved.file) {
+    for(const name of [META,...TABLES]) check(!ss.getSheetByName(name),'Ya existe la pestaña '+name+'. Usa una copia limpia.')
+    if(tab.getMaxColumns()<10) tab.insertColumnsAfter(8,2)
+    check(tab.getRange(1,9,tab.getMaxRows(),2).isBlank(),'Deja las columnas I y J libres.')
+    tab.getRange('I1:J1').setValues([['Archivado','ID Brisa']])
+    tab.getRange('A:A').setNumberFormat('@')
+    tab.getRange('D:D').setNumberFormat('@')
+    const m=ss.insertSheet(META)
+    m.getRange('A1').setValue('NUEVO')
+    m.hideSheet()
+    for(const name of TABLES) ss.insertSheet(name)
+    props.setProperties({file:ss.getId(),tab:String(tab.getSheetId()),key:(id()+id()).replace(/-/g,'')})
+  }
+  SpreadsheetApp.getUi().alert('Clave privada de Brisa. Cópiala en los teléfonos de confianza.\n\n'+props.getProperty('key'))
+}
+function doPost(e) {
+  const out=value=>ContentService.createTextOutput(JSON.stringify(value)).setMimeType(ContentService.MimeType.JSON)
+  const lock=LockService.getScriptLock()
+  try {
+    const q=JSON.parse(e.postData.contents)
+    const p=PropertiesService.getScriptProperties().getProperties()
+    check(p.key && q.key===p.key,'Clave incorrecta. Ejecuta prepararBrisa y revisa la clave.')
+    check(lock.tryLock(15000),'Otra caja está actualizando. Reintenta.')
+    if(q.op==='team' || q.op==='publish') return out(team40(SpreadsheetApp.openById(p.file),q))
+    return out(sync(SpreadsheetApp.openById(p.file),p.tab,q))
+  } catch(err) {return out({ok:false,error:String(err.message).slice(0,220)})}
+  finally { if(lock.hasLock()) {try {SpreadsheetApp.flush()} finally {lock.releaseLock()}} }
+}
+function stock(x) {return x[11].reduce((n,c)=>n+c[1]-c[2],0)}
+function rows(book) {
+  return book.items.map(x=>[x[3],x[1],x[2],x[4],x[5]/100,x[6]/100,stock(x),x[7],x[8],x[0]])
+}
+function validate(book) {
+  check(book.v===2 && /^[a-f0-9-]{36}$/.test(book.hub),'Base inválida')
+  const seen=new Set()
+  for(const x of book.items) {
+    check(x[1] && x[2] && x[3] && x[6]>0 && x[6]<=999999999 && x[5]>=0 && x[5]<=999999999 && Number.isInteger(stock(x)) && Math.abs(stock(x))<=99999999 && x[7]>=0 && x[7]<=999999,'Producto inválido '+x[3])
+    for(const v of new Set([x[3].toLowerCase(),x[4].toLowerCase(),x[0]])) if(v) {
+      check(!seen.has(v),'SKU, ID o código duplicado '+v)
+      seen.add(v)
+    }
+  }
+  check(JSON.stringify(book).length<4900000,'Límite del libro alcanzado. Conserva los datos locales.')
+}
+function applySheet(book,data) {
+  data.forEach((fila, i) => {
+    for (let j = 4; j <= 7; j++) {
+      let v = fila[j]
+      if (v === '') continue
+      const celda = 'EFGH'[j-4] + (i+2)
+      const error = 'Revisa Inventario!'+celda+' · '+HEAD[j]
+      if (typeof v === 'string') {
+        let s = v.trim().replace(/^'/, '').trim()
+        if (j < 6) s = s.replace(/^(C\$|NIO)\s*/i, '')
+        if (/^\d{1,3}(,\d{3})+\.\d{1,2}$/.test(s))
+          s = s.replace(/,/g, '')
+        if (/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(s))
+          s = s.replace(/\./g, '')
+        check(/^-?\d+([.,]\d{1,2})?$/.test(s), error)
+        v = Number(s.replace(',', '.'))
+      }
+      check(Number.isFinite(v), error)
+      if (j >= 6) check(Number.isInteger(v), error)
+      else check(Math.abs(v*100-Math.round(v*100)) < 0.00001 &&
+        (j === 5 ? v > 0 : v >= 0), error)
+      fila[j] = v
+    }
+  })
+  const byId=new Map(book.items.map(x=>[x[0],x]))
+  const found=new Set()
+  let changed=false
+  const conocidos = new Map(book.items.map(x => [x[3].toLowerCase(), x]))
+  data.forEach((r, i) => {
+    if (r[9] !== '' || r[0] === '') return
+    const x = conocidos.get(String(r[0]).trim().toLowerCase())
+    if (!x) return
+    const igual = String(r[1]).trim() === x[1] &&
+      String(r[3]).trim() === x[4] &&
+      r[6] !== '' && r[6] === stock(x)
+    check(igual, 'Revisa fila ' + (i+2) + ' · SKU ' + x[3] +
+      ' sin ID. Compara nombre, código y stock. Stock guardado: ' + stock(x))
+    r[9] = x[0]
+    if (r[8] === '') r[8] = x[8]
+    changed = true
+  })
+
+  for(const row of data) {
+    if(row.every(v=>v==='')) continue
+    const [sku,name,cat,barcode,cost,price,qty,min,arch,key]=row
+    const old=byId.get(key)
+    check(!key || (old && !found.has(key)),'No cambies ni dupliques el ID Brisa.')
+    check(sku!=='' && name!=='' && price!=='' && (arch==='' || typeof arch==='boolean'),'Completa SKU, nombre, precio y revisa Archivado.')
+    const str=v=>String(v).trim()
+    const number=v=>{check(v==='' || typeof v==='number','Usa celdas numéricas para precios y cantidades.');return Number(v)}
+    const cents=v=>{const n=number(v)*100;check(Math.abs(n-Math.round(n))<0.00001,'Usa hasta dos decimales');return Math.round(n)}
+    const target=number(qty)
+    check(Number.isInteger(target) && Number.isInteger(number(min)) && (target>=0 || (old && stock(old)===target)),'Revisa existencias y mínimos.')
+    const fields=[str(name),str(cat)||'General',str(sku),str(barcode)]
+    check(fields.every(s=>s.length<=500),'Campo demasiado largo')
+    const x=[key||id(),...fields,cents(cost),cents(price),number(min),arch===true,old?old[9]:1,old?old[10]:SOURCE,old?old[11]:[]]
+    found.add(x[0])
+    if(old && JSON.stringify(x.slice(1,9))!==JSON.stringify(old.slice(1,9))) {x[9]++;x[10]=SOURCE;changed=true}
+    const diff=target-stock(x)
+    if(diff) {
+      let count=x[11].find(c=>c[0]===SOURCE)
+      if(!count){count=[SOURCE,0,0];x[11].push(count)}
+      count[diff>0?1:2]+=Math.abs(diff)
+      changed=true
+    }
+    if(!old) changed=true
+    byId.set(x[0],x)
+  }
+  if (found.size !== byId.size) changed = true
+  book.items=[...byId.values()]
+  validate(book)
+  return changed
+}
+function grid(s,values,clear) {
+  if(s.getMaxRows()<values.length) s.insertRowsAfter(s.getMaxRows(),values.length-s.getMaxRows())
+  const n=s.getLastRow()
+  s.getRange(1,1,values.length,values[0].length).setValues(values.map(row=>row.map(v=>typeof v==='string' && /^[=+'-]/.test(v)?"'"+v:v)))
+  if(clear && n>values.length) s.getRange(values.length+1,1,n-values.length,values[0].length).clearContent()
+  s.setFrozenRows(1)
+}
+function display(ss,tab,b) {
+  const reports=[
+    [['Caja','Fecha','Usuario','Venta C$','Método','Detalle','Moneda','Importe','Ticket']],
+    [['Caja','Día','Usuario','Gasto C$','Categoría','Nota']],
+    [['Caja','Día','Usuario','Venta C$','Balance','Efectivo','BAC','LAFISE','Banpro','Billetera','Gastos','Pendiente']]
+  ]
+  for(const value of Object.values(b.events||{})) {
+    const [box,type,day,actor,n,description,...rest]=JSON.parse(value)
+    const base=[box,typeof day==='number'?new Date(day):day,actor,n/100,description]
+    if(type==='Venta') reports[0].push([...base,rest[0],rest[1],rest[2]/100,rest[3]])
+    if(type==='Gasto') reports[1].push([...base,rest[0]])
+    if(type==='Cierre') reports[2].push([...base,...rest.slice(1).map(v=>v/100)])
+  }
+  grid(tab,[[...HEAD,'Archivado','ID Brisa'],...rows(b)],true)
+  reports.forEach((data,i)=>grid(ss.getSheetByName(TABLES[i]),data,true))
+  SpreadsheetApp.flush()
+}
+function sync(ss,tabId,q) {
+  const tab=ss.getSheets().find(t=>String(t.getSheetId())===tabId)
+  const meta=ss.getSheetByName(META)
+  check(tab && meta && TABLES.every(n=>ss.getSheetByName(n)),'Faltan pestañas de Brisa.')
+  const state=meta.getDataRange().getValues().map(r=>r[0])
+  const fresh=state[0]==='NUEVO'
+  let current=fresh?null:JSON.parse(state.slice(1).map(v=>v.slice(1)).join(''))
+  if(!fresh && state[0]==='PENDIENTE') {
+    display(ss,tab,current.book)
+    meta.getRange('A1').setValue('LISTO')
+  }
+  const data=tab.getRange(1,1,Math.max(1,tab.getLastRow()),10).getValues()
+  check(JSON.stringify(data.shift())===JSON.stringify([...HEAD,'Archivado','ID Brisa']),'Restaura los encabezados originales.')
+  function commit(book) {
+    validate(book)
+    const next={book,rev:id()}
+    const chunks=JSON.stringify(next).match(/[\s\S]{1,30000}/gu)||[]
+    grid(meta,[['PENDIENTE'],...chunks.map(c=>[':'+c])],true)
+    SpreadsheetApp.flush()
+    display(ss,tab,book)
+    meta.getRange('A1').setValue('LISTO')
+    return next
+  }
+  if(!fresh && applySheet(current.book,data)) current=commit(current.book)
+  if(q.op==='read') return fresh?{ok:true,empty:true}:{ok:true,...current}
+  check(q.op==='write','Operación inválida')
+  if(q.rev!==(fresh?'':current.rev)) return {ok:true,conflict:true}
+  if(fresh) {
+    if(q.book.items.length) check(!data.some(r=>r.some(v=>v!=='')),'El teléfono tiene productos. Usa una copia de la plantilla con solo encabezados.')
+    else applySheet(q.book,data)
+  } else {
+    check(current.book.hub===q.book.hub,'Negocio distinto')
+    const keys=new Set(q.book.items.map(x=>x[0]))
+    check(current.book.items.every(x=>keys.has(x[0])),'Faltan productos.')
+    for(const [k,v] of Object.entries(current.book.events||{})) check(q.book.events[k]===v,'Historial incompleto.')
+  }
+  commit(q.book)
+  return {ok:true}
+}
+function team40(ss,q) {
+  const state=ss.getSheetByName(META).getDataRange().getValues().map(r=>r[0])
+  check(['LISTO','PENDIENTE'].includes(state[0]),'Sincroniza el inventario antes de vincular las cuentas.')
+  const hub=JSON.parse(state.slice(1).map(v=>v.slice(1)).join('')).book.hub
+  const name='_Cuentas40'
+  let tab=ss.getSheetByName(name)
+  const raw=tab && tab.getRange('A1').getValue()
+  const old=raw ? JSON.parse(raw) : null
+  check(!old || old.hub===hub,'Negocio distinto.')
+  if(q.op==='team') return {ok:true,hub,rev:old?old.rev:'',data:old?old.data:''}
+  check(q.hub===hub && q.rev===(old?old.rev:''),'Cambios en otra caja. Sincroniza y vuelve a intentarlo.')
+  if(old) {
+    const proof=Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,q.proof,Utilities.Charset.UTF_8))
+    check(old.admins.includes(proof),'Pide al administrador principal que restablezca tu contraseña para activar la gestión de cuentas.')
+  }
+  check(Array.isArray(q.admins) && q.admins.length && q.admins.every(x=>typeof x==='string' && x.length===44),'Se requiere un administrador habilitado.')
+  check(typeof q.data==='string' && q.data.length>40,'Directorio inválido.')
+  const rev=id()
+  const value=JSON.stringify({hub,rev,data:q.data,admins:q.admins})
+  check(value.length<49000,'Límite de cuentas alcanzado.')
+  if(!tab) {tab=ss.insertSheet(name);tab.hideSheet()}
+  tab.getRange('A1').setValue(value)
+  SpreadsheetApp.flush()
+  return {ok:true,rev}
+}
