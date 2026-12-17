@@ -1,9 +1,20 @@
-BRISA POS 4.0   |   Actualización de Android y Google Drive
+BRISA POS 4.1   |   Cotizaciones en Caja
+
+SI YA USAS 4.0
+Guarda una copia de seguridad. Instala Brisa-POS-4.1.apk y elige Actualizar sin desinstalar. Esta versión conserva los datos y usa el mismo script de Drive de 4.0. Si ya usas ese script, conserva la implementación, URL y clave actuales.
+
+COTIZAR O VENDER
+1. En Caja, agrega uno o varios artículos y ajusta las cantidades.
+2. Para vender normalmente, pulsa Cobrar. Para mostrar un presupuesto, pulsa Cotizar.
+3. En la vista previa revisa los precios y el total. Si hay una tasa configurada se incluye el equivalente en dólares. La cotización funciona sin internet y no reserva ni descuenta existencias.
+4. Conecta la impresora USB ESC/POS. Elige el ancho de papel y pulsa Enviar cotización a impresora. El papel indica COTIZACION y NO ES COMPROBANTE DE PAGO. Puedes imprimir más copias.
+5. Para corregir o descartar, pulsa Editar carrito y ajusta los artículos o elige Vaciar carrito. Las cotizaciones son temporales y quedan fuera del historial de ventas, la nube y el cierre.
+6. Si el cliente acepta, pulsa Pasar al cobro, revisa el total y elige cómo paga. Solo Confirmar venta registra la venta y descuenta existencias.
 
 SI YA USAS 3.2
 1. Sincroniza todas las cajas y comprueba los saldos. Guarda una copia privada de la hoja completa con Archivo > Hacer una copia. Cierra Brisa en todos los equipos. No desinstales ni borres datos.
 2. En la hoja ORIGINAL de Google abre Extensiones > Apps Script. Reemplaza todo Código.gs por Brisa-Drive.txt y guarda. Implementar > Gestionar implementaciones > lápiz > Nueva versión > Implementar. Conserva la URL /exec y la clave. No ejecutes check, team40 ni doPost. La biblioteca no se usa.
-3. Extrae el ZIP. Instala Brisa-POS-4.0.apk en cada equipo con Actualizar. Si Android rechaza la firma, detente y conserva la instalación anterior.
+3. Extrae el ZIP. Instala Brisa-POS-4.1.apk en cada equipo con Actualizar. Si Android rechaza la firma, detente y conserva la instalación anterior.
 4. En la caja principal entra como administrador. En Ajustes > Nube selecciona Sincronizar ahora. Espera la confirmación. Verifica las existencias. Se recuperan las filas ausentes del último inventario guardado. Si faltan ID, solo se reasignan por SKU cuando coinciden nombre, código y stock. Ante discrepancias, compara con el respaldo. Archiva los productos que ya no vendas.
 5. Revisa los usuarios de esta caja. Crea aquí los que solo existían en otras cajas. En Ajustes > Nube > Usuarios compartidos escribe tu contraseña de administrador y usa Publicar mis usuarios una sola vez, antes de compartir el acceso. El administrador que publica puede gestionar usuarios. Para habilitar la gestión en otros administradores que ya existían, usa Restablecer contraseña en sus cuentas. Los nuevos administradores ya la tienen habilitada.
 6. En los teléfonos que ya tenían Brisa, sincroniza primero con el mismo negocio. En Ajustes > Nube selecciona Usar cuentas del negocio y confirma. Esto sustituye todas las cuentas locales, incluyendo contraseñas y permisos. El historial conserva los nombres originales. Inicia sesión con una cuenta publicada.
@@ -15,7 +26,7 @@ SEGURIDAD
 El QR contiene la URL y clave permanente. Solo el administrador debe manejarlo en equipos de confianza. No lo publiques. La clave permite acceder al inventario, movimientos y directorio cifrado. La app restringe la interfaz por rol. No compartas la hoja ni el proyecto. Las contraseñas usan PBKDF2-SHA256, sal aleatoria individual y 600000 iteraciones. El directorio se cifra con AES-GCM usando la clave del negocio. No edites ni borres _Cuentas40 ni _Brisa32. La pestaña oculta no sustituye los controles de acceso de Drive. Conserva un administrador activo y protege sus credenciales. El directorio admite hasta 49000 caracteres serializados. Si una petición queda sin confirmar, sincroniza antes de repetir.
 
 SI EMPIEZAS DESDE CERO
-1. Instala el APK de Brisa 4.0 en el primer teléfono.
+1. Instala el APK de Brisa 4.1 en el primer teléfono.
 2. En una carpeta privada de Google Drive sube Inventario-Brisa.xlsx. Ábrelo con Hojas de cálculo de Google. En Archivo elige Guardar como Hojas de cálculo de Google. Trabaja desde la nueva hoja nativa, sin la etiqueta XLSX. Ponle un nombre claro como Brisa POS - Tienda. El Excel original es solo la plantilla.
 3. En Inventario conserva los encabezados A1:H1. Borra las filas de ejemplo. Si el primer teléfono ya tiene productos, deja solo los encabezados. Si está vacío, puedes llenar la plantilla aquí antes de conectar. Usa SKU únicos y trata los códigos como texto para preservar los ceros. Los importes son números en C$ y las existencias son enteras. No modifiques los títulos.
 4. En la hoja nativa elige Extensiones > Apps Script. Reemplaza el contenido de Código.gs por TODO el texto de Brisa-Drive.txt y guarda. Elige prepararBrisa en el selector superior y pulsa Ejecutar. Autoriza el acceso con la cuenta propietaria tras revisar el código y los permisos. Regresa a la hoja y copia la clave de 64 caracteres del cuadro de diálogo. Si la pierdes, ejecutar prepararBrisa de nuevo muestra la misma clave.

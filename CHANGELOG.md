@@ -1,5 +1,15 @@
 # Historial de versiones
 
+## 4.1 · Código de versión 10
+
+- Caja permite cotizar un producto o un carrito completo y pasar al cobro conservando las cantidades.
+- La impresión térmica distingue la cotización del comprobante de pago. Incluye los datos del local, detalle por producto y total en C$, con el equivalente en dólares cuando hay una tasa configurada.
+- Las cotizaciones no generan ventas, movimientos ni registros en los cierres de caja. Se mantienen los datos y el script de Drive de la versión 4.0.
+
+SHA-256 del APK de prueba distribuido en MediaFire
+
+`eb15c04bce2db363dcdd27ce087981b68b672ce3b46832bf5f66ae02663c459b`
+
 ## 4.0 · Código de versión 9
 
 Primera versión registrada en este repositorio.

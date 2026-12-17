@@ -370,6 +370,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                             admin && detail == "Nube" -> stack { CloudPanel() }
                             admin && detail == "Tipo de cambio" -> stack { exchangePanel() }
                             detail == "Dispositivos USB" -> stack { UsbSettings() }
+                            detail == "Cotización" -> stack { estimatePanel() }
                             detail == "Cobrar" -> stack { payment() }
                             detail == "Comprobante" -> stack { receipt() }
                             detail == "Producto" -> stack { edit() }
@@ -402,7 +403,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         var confirm by remember { mutableStateOf("") }
         if(first) {
             panel(true) {
-                note("BRISA POS   /   4.0",mint)
+                note("BRISA POS   /   4.1",mint)
                 title("Bienvenido a Brisa")
                 FilledTonalButton({join=!join},enabled=!busy) {
                     Text(if(join) "Crear negocio nuevo" else "Conectarse a un negocio existente")
@@ -887,12 +888,30 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         if (cart.isNotEmpty()) TextButton({ cart.clear() }) { Text("Vaciar carrito") }
     }
 
+    fun beginPayment() {
+        token = UUID.randomUUID().toString()
+        detail = "Cobrar"
+    }
+
     @Composable
     fun payButton() {
-        Box(Modifier.padding(12.dp)) {
-            action("Cobrar   ·   ${money(total)}", cart.isNotEmpty() && !busy) {
-                token = UUID.randomUUID().toString()
-                detail = "Cobrar"
+        val enabled = cart.isNotEmpty() && !busy
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                note("Total del carrito")
+                Text(money(total), color = ink, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val shape = RoundedCornerShape(15.dp)
+                FilledTonalButton(
+                    { detail = "Cotización" }, Modifier.weight(1f).heightIn(min = 54.dp),
+                    enabled = enabled, shape = shape, contentPadding = PaddingValues(8.dp),
+                ) { Text("Cotizar", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                Button(
+                    { beginPayment() }, Modifier.weight(1f).heightIn(min = 54.dp),
+                    enabled = enabled, shape = shape, contentPadding = PaddingValues(8.dp),
+                ) { Text("Cobrar", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
             }
         }
     }

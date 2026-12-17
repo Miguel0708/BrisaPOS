@@ -105,7 +105,8 @@ internal object EscPos {
             .replace('·', '-')
             .replace(Regex("[^ -~]"), " ")
 
-    fun ticket(s: Sale?, columns: Int, style:InvoiceStyle=InvoiceStyle()): ByteArray {
+    fun ticket(s: Sale?, columns: Int, style:InvoiceStyle=InvoiceStyle(), estimate: Estimate? = null): ByteArray {
+        require(s == null || estimate == null)
         require(columns == 32 || columns == 48)
         val out = ByteArrayOutputStream()
         fun command(vararg bytes: Int) = bytes.forEach { out.write(it) }
@@ -127,7 +128,36 @@ internal object EscPos {
         command(27, 69, 0)
         if(style.address.isNotBlank()) line(style.address)
         if(style.phone.isNotBlank()) line("Tel. "+style.phone)
-        if (s == null) {
+        if (estimate != null) {
+            command(27, 69, 1)
+            line("COTIZACION")
+            command(27, 69, 0)
+            line("NO ES COMPROBANTE DE PAGO")
+            line(date(estimate.created))
+            command(27, 97, 0)
+            line("Atendio: " + estimate.actor)
+            line(rule)
+            line("Cant. x Producto")
+            line("Precio unitario / Importe")
+            line(rule)
+            for (row in estimate.lines) {
+                line("${row.quantity} x ${row.name} [${row.sku}]")
+                val unit = "${money(row.unit)} c/u"
+                val amount = "= ${money(row.subtotal)}"
+                if (unit.length + 1 + amount.length <= columns) line("$unit $amount")
+                else { line(unit); line(amount) }
+            }
+            line(rule)
+            command(27, 69, 1)
+            line("TOTAL COTIZADO " + money(estimate.total))
+            command(27, 69, 0)
+            estimate.dollars?.let {
+                line("Equivalente: " + money(it, "USD"))
+                line("1 USD = C$ " + rateText(estimate.rate))
+            }
+            command(27, 97, 1)
+            line("Sin reserva de existencias")
+        } else if (s == null) {
             line("Prueba de impresion USB")
             line(date(System.currentTimeMillis()))
             line(rule)
@@ -302,7 +332,7 @@ private suspend fun UsbManager.authorize(context: Context, p: Printer) {
 
 private val printLock = Mutex()
 
-private suspend fun Context.printUsb(printer: Printer, sale: Sale?, columns: Int) {
+private suspend fun Context.printUsb(printer: Printer, sale: Sale?, columns: Int, estimate: Estimate?) {
     val usb =
         getSystemService(UsbManager::class.java) ?: throw IOException("USB host no disponible.")
     if (!printLock.tryLock()) throw IOException("Ya hay una impresión en curso.")
@@ -320,7 +350,7 @@ private suspend fun Context.printUsb(printer: Printer, sale: Sale?, columns: Int
                         "La impresora está ocupada. Cierra otras aplicaciones de impresión."
                     )
                 try {
-                    val data = EscPos.ticket(sale, columns,invoiceStyle(this@printUsb))
+                    val data = EscPos.ticket(sale, columns,invoiceStyle(this@printUsb),estimate)
                     EscPos.sendAll(data) { offset, count ->
                         connection.bulkTransfer(port.output, data, offset, count, 5000)
                     }
@@ -340,8 +370,11 @@ private suspend fun Context.printUsb(printer: Printer, sale: Sale?, columns: Int
 
 @Composable fun Screen.PrintReceipt(s: Sale) = PeripheralPanel(s)
 
+@Composable internal fun Screen.PrintEstimate(doc: Estimate) = PeripheralPanel(null, doc)
+
 @Composable
-private fun Screen.PeripheralPanel(s: Sale?) {
+private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
+    val settings = s == null && estimate == null
     val context = host.applicationContext
     val prefs = remember { context.usbPrefs() }
     var hardware by remember { mutableStateOf(Peripherals(emptyList(), emptyList())) }
@@ -366,13 +399,13 @@ private fun Screen.PeripheralPanel(s: Sale?) {
             ?: printers.singleOrNull()?.takeIf { model.isNullOrEmpty() && !it.generic }
     val printScope = rememberCoroutineScope()
     panel {
-        title(if (s == null) "Impresora USB" else "Imprimir recibo")
+        title(if (settings) "Impresora USB" else if (estimate != null) "Imprimir cotización" else "Imprimir recibo")
         if (printers.isEmpty()) {
             note(
                 "Conecta una impresora térmica ESC/POS al puerto USB OTG o a un hub con alimentación."
             )
         } else {
-            if (s == null || selected == null || printers.size > 1) {
+            if (settings || selected == null || printers.size > 1) {
                 if (printers.any { it.generic })
                     note(
                         "Elige un dispositivo genérico solo si es tu impresora ESC/POS USB.",
@@ -399,6 +432,7 @@ private fun Screen.PeripheralPanel(s: Sale?) {
             }
             action(
                 if (sending) "Enviando…"
+                else if (estimate != null) "Enviar cotización a impresora"
                 else if (s == null) "Imprimir prueba" else "Imprimir #" + s.id,
                 enabled = selected != null && !sending,
             ) {
@@ -409,8 +443,8 @@ private fun Screen.PeripheralPanel(s: Sale?) {
                 status = "Acepta el permiso USB si Android lo solicita."
                 printScope.launch {
                     try {
-                        context.printUsb(destination, s, width)
-                        status = "Enviado a la impresora. Revisa el recibo."
+                        context.printUsb(destination, s, width, estimate)
+                        status = if (estimate != null) "Cotización enviada a la impresora." else "Enviado a la impresora. Revisa el recibo."
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: IOException) {
@@ -425,7 +459,7 @@ private fun Screen.PeripheralPanel(s: Sale?) {
         }
         if (status.isNotBlank()) note(status)
     }
-    if (s == null) {
+    if (settings) {
         var mode by remember { mutableStateOf(prefs.getString(SCANNER, AUTO)) }
         panel {
             title("Lector de códigos")
