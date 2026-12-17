@@ -1,0 +1,61 @@
+name: Brisa POS - Publicar APK
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Preparar Gradle
+        run: chmod +x gradlew
+
+      - name: Ejecutar pruebas
+        run: ./gradlew testDebugUnitTest
+
+      - name: Restaurar firma original
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE: ${{ secrets.BRISA_KEYSTORE }}
+        run: |
+          test -n "$KEYSTORE"
+          mkdir -p ~/.android
+          echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+          chmod 600 ~/.android/debug.keystore
+
+      - name: Compilar APK
+        run: ./gradlew assembleDebug
+
+      - name: Verificar firma y publicar
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK=build/outputs/apk/debug/Brisa-debug.apk
+          SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$SIGNER" verify --print-certs "$APK" |
+            grep -F 'f8d94cca2399d228b1712d15b51eb34f007b29f51b3a4a5d1a0b2da9f78cf4c2'
+          VERSION="${GITHUB_REF_NAME#v}"
+          FILE="Brisa-POS-$VERSION.apk"
+          cp "$APK" "$FILE"
+          gh release create "$GITHUB_REF_NAME" "$FILE" \
+            --verify-tag \
+            --title "Brisa POS $VERSION" \
+            --generate-notes
