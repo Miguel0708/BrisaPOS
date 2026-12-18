@@ -1,6 +1,9 @@
 package ni.brisa
 
 import android.app.PendingIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.TextButton
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -121,41 +124,35 @@ internal object EscPos {
             .replace('·', '-')
             .replace(Regex("[^ -~]"), " ")
 
-    fun ticket(
-        s: Sale?,
-        columns: Int,
-        style: InvoiceStyle = InvoiceStyle(),
-        estimate: Estimate? = null,
-    ): ByteArray {
+    data class Row(val text: String, val centered: Boolean, val bold: Boolean)
+
+    fun rows(s: Sale?, columns: Int, style: InvoiceStyle, estimate: Estimate?): List<Row> {
         require(s == null || estimate == null)
         require(columns == 32 || columns == 48)
-        val out = ByteArrayOutputStream()
-        fun command(vararg bytes: Int) = bytes.forEach { out.write(it) }
+        val rows = mutableListOf<Row>()
+        var centered = true
+        var bold = true
         fun line(text: String) {
             var remaining = safe(text).trim()
             while (remaining.length > columns) {
                 val split = remaining.lastIndexOf(' ', columns).takeIf { it > 0 } ?: columns
-                out.write(remaining.substring(0, split).toByteArray(Charsets.US_ASCII))
-                out.write(10)
+                rows.add(Row(remaining.substring(0, split), centered, bold))
                 remaining = remaining.substring(split).trimStart()
             }
-            out.write(remaining.toByteArray(Charsets.US_ASCII))
-            out.write(10)
+            rows.add(Row(remaining, centered, bold))
         }
         val rule = "-".repeat(columns - 1)
-        command(27, 64, 27, 97, 1, 27, 69, 1)
-        out.write(style.raster(columns))
         line(style.name)
-        command(27, 69, 0)
+        bold = false
         if (style.address.isNotBlank()) line(style.address)
         if (style.phone.isNotBlank()) line("Tel. " + style.phone)
         if (estimate != null) {
-            command(27, 69, 1)
+            bold = true
             line("COTIZACION")
-            command(27, 69, 0)
+            bold = false
             line("NO ES COMPROBANTE DE PAGO")
             line(date(estimate.created))
-            command(27, 97, 0)
+            centered = false
             line("Atendio: " + estimate.actor)
             line(rule)
             line("Cant. x Producto")
@@ -174,31 +171,31 @@ internal object EscPos {
                 }
             }
             line(rule)
-            command(27, 69, 1)
+            bold = true
             line("TOTAL COTIZADO " + money(estimate.total))
-            command(27, 69, 0)
+            bold = false
             estimate.dollars?.let {
                 line("Equivalente: " + money(it, "USD"))
                 line("1 USD = C$ " + rateText(estimate.rate))
             }
-            command(27, 97, 1)
+            centered = true
             line("Sin reserva de existencias")
         } else if (s == null) {
-            line("Prueba de impresion USB")
+            line("Prueba de impresion")
             line(date(System.currentTimeMillis()))
             line(rule)
-            line("$columns columnas")
+            line(if (columns == 32) "58 mm - 32 columnas" else "80 mm - 48 columnas")
         } else {
             fun amount(value: Long) = money(value, s.currency)
             line(if (s.returned()) "DEVOLUCION #" + s.id else "Comprobante #" + s.id)
             if (s.client.isNotBlank()) line("Cliente: " + s.client)
             line(date(s.date))
-            command(27, 97, 0)
+            centered = false
             line("Atendio: " + s.actor)
             line(rule)
-            val rows = unpackParts(s.parts)
-            if (rows.isNotEmpty() && !s.returned()) {
-                rows.forEachIndexed { i, row ->
+            val items = unpackParts(s.parts)
+            if (items.isNotEmpty() && !s.returned()) {
+                items.forEachIndexed { i, row ->
                     if (i > 0) line("")
                     line("${row.qty} x ${row.name}")
                     if (row.discount > 0) line("Descuento " + percent(row.discount))
@@ -211,7 +208,7 @@ internal object EscPos {
                         line("Importe " + right)
                     }
                 }
-                if (s.currency == "USD") line("Subtotal " + money(rows.sumOf { it.net }))
+                if (s.currency == "USD") line("Subtotal " + money(items.sumOf { it.net }))
             } else {
                 s.cleanDetail().lineSequence().forEachIndexed { i, row ->
                     if (i > 0 && !s.returned()) line("")
@@ -222,9 +219,9 @@ internal object EscPos {
                 }
             }
             line(rule)
-            command(27, 69, 1)
+            bold = true
             line(if (s.returned()) "REEMBOLSO " + amount(-s.total) else "TOTAL " + amount(s.total))
-            command(27, 69, 0)
+            bold = false
             if (s.currency == "USD") {
                 if (s.rate > 0) line("1 USD = C$ " + rateText(s.rate))
                 line("Equivalente: " + money(s.totalNio))
@@ -234,12 +231,38 @@ internal object EscPos {
                 line("Recibido: " + amount(s.received))
                 line("Cambio: " + amount(s.received - s.total))
             }
-            command(27, 97, 1)
+            centered = true
             if (style.thanks.isNotBlank()) line(style.thanks)
+        }
+        return rows
+    }
+
+    fun ticket(
+        s: Sale?,
+        columns: Int,
+        style: InvoiceStyle = InvoiceStyle(),
+        estimate: Estimate? = null,
+        internal58: Boolean = false,
+    ): ByteArray {
+        require(!internal58 || columns == 32)
+        val rows = rows(s, columns, style, estimate)
+        val out = ByteArrayOutputStream()
+        fun command(vararg bytes: Int) = bytes.forEach { out.write(it) }
+        command(27, 64, 27, 97, 1, 27, 69, 1)
+        out.write(style.raster(columns))
+        var center = true
+        var emphasis = true
+        for (row in rows) {
+            if (center != row.centered) command(27, 97, if (row.centered) 1 else 0)
+            if (emphasis != row.bold) command(27, 69, if (row.bold) 1 else 0)
+            center = row.centered
+            emphasis = row.bold
+            out.write(row.text.toByteArray(Charsets.US_ASCII))
+            out.write(10)
         }
         command(27, 97, 0)
         repeat(style.feed.coerceIn(0, 5)) { command(10) }
-        command(29, 86, 1)
+        if (!internal58) command(29, 86, 1)
         return out.toByteArray()
     }
 
@@ -368,7 +391,7 @@ private suspend fun UsbManager.authorize(context: Context, p: Printer) {
     }
 }
 
-private val printLock = Mutex()
+internal val printLock = Mutex()
 
 private suspend fun Context.printUsb(
     printer: Printer,
@@ -441,67 +464,139 @@ private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
             ?: printers.singleOrNull { it.model == model }
             ?: printers.singleOrNull()?.takeIf { model.isNullOrEmpty() && !it.generic }
     val printScope = rememberCoroutineScope()
-    panel {
-        title(
-            if (settings) "Impresora USB"
-            else if (estimate != null) "Imprimir cotización" else "Imprimir recibo"
-        )
-        if (printers.isEmpty()) {
-            note(
-                "Conecta una impresora térmica ESC/POS al puerto USB OTG o a un hub con alimentación."
-            )
-        } else {
-            if (settings || selected == null || printers.size > 1) {
-                if (printers.any { it.generic })
-                    note(
-                        "Elige un dispositivo genérico solo si es tu impresora ESC/POS USB.",
-                        amber,
-                    )
-                printers.forEach { printer ->
-                    FilterChip(
-                        selected == printer,
-                        {
-                            address = printer.address
-                            model = printer.model
-                            prefs.edit().putString(PRINTER, model).apply()
-                            status = ""
-                        },
-                        { Text(printer.title + if (printer.generic) " · Genérico" else "") },
-                        enabled = !sending,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+    var saved by remember { mutableStateOf(prefs.getString(OUTPUT_KEY, null)) }
+    var sunmi by remember { mutableStateOf<Int?>(null) }
+    var checking by remember { mutableStateOf(true) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var expanded by remember { mutableStateOf(settings) }
+    var showBt by remember { mutableStateOf(saved?.startsWith(BT_PREFIX) == true) }
+    var paired by remember { mutableStateOf(emptyList<PairedPrinter>()) }
+    val requestBt = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (it) {
+            showBt = true
+            refresh++
+        } else status = "Sin permiso para consultar impresoras Bluetooth vinculadas."
+    }
+    LaunchedEffect(host, refresh, showBt) {
+        host.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            checking = true
+            try {
+                sunmi = context.probeSunmi()
+                if (showBt) paired = withContext(Dispatchers.IO) { context.pairedPrinters() }
+            } finally {
+                checking = false
+            }
+        }
+    }
+    val route = selectRoute(saved, !model.isNullOrEmpty(), sunmi != null, selected != null)
+    val bt = paired.find { it.key == route }
+    val label = when (route) {
+        SUNMI -> "Interna SUNMI · 58 mm"
+        SYSTEM_PRINT -> "Imprimir con Android · 58 mm"
+        USB_PRINT -> selected?.title ?: "Impresora USB desconectada"
+        else -> bt?.let { it.title + " · 58 mm" } ?: "Bluetooth sin conexión"
+    }
+    val available = when (route) {
+        USB_PRINT -> selected != null
+        SUNMI -> sunmi != null
+        SYSTEM_PRINT -> true
+        else -> bt != null
+    }
+    fun choose(key: String) {
+        saved = key
+        prefs.edit().putString(OUTPUT_KEY, key).apply()
+        status = ""
+    }
+    @Composable
+    fun deviceChip(key: String, name: String, usb: Printer? = null) {
+        FilterChip(
+            route == key && (usb == null || usb == selected),
+            {
+                if (usb != null) {
+                    address = usb.address
+                    model = usb.model
+                    prefs.edit().putString(PRINTER, model).apply()
                 }
-            } else note(selected.title)
+                choose(key)
+            },
+            { Text(name) },
+            enabled = !sending && !checking,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    panel {
+        title(if (settings) "Impresora de facturas"
+              else if (estimate != null) "Imprimir cotización" else "Imprimir recibo")
+        if (checking) note("Buscando impresora interna…")
+        else if (settings) {
+            note(android.os.Build.MANUFACTURER + " · " + android.os.Build.MODEL)
+            if (sunmi == null)
+                note("Sin detección directa. Si el POS tiene un servicio de impresión, elige Android. También puedes revisar Bluetooth.")
+            else note("Impresora interna detectada")
+        }
+        if (expanded || !available) {
+            if (sunmi != null) deviceChip(SUNMI, "Interna SUNMI · 58 mm")
+            deviceChip(SYSTEM_PRINT, "Imprimir con Android · 58 mm")
+            if (printers.any { it.generic })
+                note("Elige un dispositivo genérico solo si es tu impresora ESC/POS USB.", amber)
+            printers.forEach {
+                deviceChip(USB_PRINT, it.title + if (it.generic) " · Genérico" else "", it)
+            }
+            if (showBt && context.btAllowed()) {
+                note(if (paired.isEmpty()) "Activa Bluetooth y vincula tu impresora en Android."
+                    else "Vinculados · Elige solo tu impresora ESC/POS de 58 mm.")
+                paired.forEach { deviceChip(it.key, it.title + " · 58 mm") }
+            } else if (context.packageManager.hasSystemFeature("android.hardware.bluetooth")) {
+                TextButton({
+                    if (context.btAllowed()) showBt = true
+                    else requestBt.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                }, enabled = !sending && !checking) { Text("Ver Bluetooth vinculado") }
+            }
+            TextButton({ status = ""; refresh++ }, enabled = !sending && !checking) {
+                Text("Volver a detectar")
+            }
+        } else if (!checking) {
+            note(label)
+            TextButton({ expanded = true }, enabled = !sending) { Text("Cambiar impresora") }
+        }
+        if (!checking && !available) note("La impresora guardada no está disponible. Elige otra o vuelve a detectar.", amber)
+        if (route == SUNMI) sunmi?.let { code ->
+            val issue = printerIssue(code)
+            if (issue != null) note(issue, amber)
+            else if (settings) note("Lista · 32 columnas")
+        }
+        if (route == SYSTEM_PRINT && expanded)
+            note("Android abrirá el selector de impresora. Elige el rollo de 58 mm si aparece.")
+        if (route == USB_PRINT && available)
             choices(listOf("58 mm", "80 mm"), if (columns == 32) "58 mm" else "80 mm") {
                 columns = if (it == "58 mm") 32 else 48
                 prefs.edit().putInt(WIDTH, columns).apply()
             }
-            action(
-                if (sending) "Enviando…"
-                else if (estimate != null) "Enviar cotización a impresora"
-                else if (s == null) "Imprimir prueba" else "Imprimir #" + s.id,
-                enabled = selected != null && !sending,
-            ) {
-                val destination = selected ?: return@action
-                if (sending) return@action
-                sending = true
-                val width = columns
-                status = "Acepta el permiso USB si Android lo solicita."
-                printScope.launch {
-                    try {
-                        context.printUsb(destination, s, width, estimate)
-                        status =
-                            if (estimate != null) "Cotización enviada a la impresora."
-                            else "Enviado a la impresora. Revisa el recibo."
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: IOException) {
-                        status = e.message ?: "No se pudo imprimir."
-                    } catch (_: Exception) {
-                        status = "No se pudo imprimir. Revisa la conexión USB y el permiso."
-                    } finally {
-                        sending = false
-                    }
+        action(
+            if (sending) "Enviando…"
+            else if (estimate != null) "Enviar cotización a impresora"
+            else if (s == null) "Imprimir prueba" else "Imprimir #" + s.id,
+            enabled = available && !checking && !sending,
+        ) {
+            if (sending) return@action
+            sending = true
+            val width = columns
+            status = if (route == USB_PRINT) "Acepta el permiso USB si Android lo solicita." else ""
+            printScope.launch {
+                try {
+                    status = if (route == USB_PRINT) {
+                        context.printUsb(requireNotNull(selected), s, width, estimate)
+                        "Enviado a la impresora USB. Revisa el papel."
+                    } else host.print58(route, s, estimate)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IOException) {
+                    status = e.message ?: "No se pudo imprimir."
+                } catch (_: Exception) {
+                    status = "Sin confirmación. Revisa la impresora y el papel antes de reintentar."
+                } finally {
+                    sending = false
+                    if (route == SUNMI) refresh++
                 }
             }
         }

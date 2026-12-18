@@ -434,7 +434,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                             admin && detail == "Factura" -> stack { invoicePanel() }
                             admin && detail == "Nube" -> stack { CloudPanel() }
                             admin && detail == "Tipo de cambio" -> stack { exchangePanel() }
-                            detail == "Dispositivos USB" -> stack { UsbSettings() }
+                            detail == "Impresoras y USB" -> stack { UsbSettings() }
                             detail == "Cotización" -> stack { estimatePanel() }
                             detail == "Cobrar" -> stack { payment() }
                             detail == "Comprobante" -> stack { receipt() }
@@ -468,7 +468,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         var confirm by remember { mutableStateOf("") }
         if (first) {
             panel(true) {
-                note("BRISA POS   /   4.3", mint)
+                note("BRISA POS   /   4.3.1", mint)
                 title("Bienvenido a Brisa")
                 FilledTonalButton({ join = !join }, enabled = !busy) {
                     Text(if (join) "Crear negocio nuevo" else "Conectarse a un negocio existente")
@@ -575,7 +575,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                 option("Nube", "Google Drive · " + cloud.badge)
                 HorizontalDivider()
             }
-            option("Dispositivos USB", "Impresora y lector de códigos")
+            option("Impresoras y USB", "Interna de 58 mm, USB y lectores de códigos")
         }
         if (admin) {
             title(if (team.linked) "Usuarios del negocio" else "Usuarios locales")

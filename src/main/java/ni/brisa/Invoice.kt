@@ -232,6 +232,6 @@ fun Screen.invoicePanel() {
                 detail = ""
             }
         }
-        note("En Dispositivos USB elige 58 u 80 mm e imprime una prueba.")
+        note("En Impresoras y USB elige la impresora e imprime una prueba.")
     }
 }

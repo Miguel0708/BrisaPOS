@@ -1,5 +1,12 @@
 # Historial de versiones
 
+## 4.3.1 · Código de versión 13
+
+- Detección del servicio interno SUNMI, prueba de impresión y comprobantes en formato de 58 mm.
+- Selector de impresión de Android y envío a impresoras ESC/POS de 58 mm vinculadas por Bluetooth clásico.
+- El nuevo menú Impresoras y USB conserva los lectores y las impresoras USB de 58 y 80 mm.
+- Se mantienen la firma del APK distribuido, la base de datos y el script de Drive de 4.3.
+
 ## 4.3 · Código de versión 12
 
 - Las casillas de selección permiten activar varios escáneres HID a la vez sin sustituir el anterior.
