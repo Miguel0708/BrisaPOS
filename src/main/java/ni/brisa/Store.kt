@@ -57,6 +57,9 @@ data class Sale(
     @ColumnInfo(defaultValue = "'NIO'") val currency: String = "NIO",
     @ColumnInfo(defaultValue = "0") val rate: Long = 0,
     @ColumnInfo(defaultValue = "0") val totalNio: Long = total,
+    @ColumnInfo(defaultValue = "''") val client: String = "",
+    @ColumnInfo(defaultValue = "0") val origin: Long = 0,
+    @ColumnInfo(defaultValue = "''") val parts: String = "",
 )
 
 @Entity data class Exchange(@PrimaryKey val id: Int = 1, val rate: Long)
@@ -137,12 +140,15 @@ internal fun digest(password: String, salt: ByteArray) =
             Product::class,
             Movement::class,
             Sale::class,
-            DayClose::class, Expense::class, Quote::class,
+            Delivery::class,
+            DayClose::class,
+            Expense::class,
+            Quote::class,
             Exchange::class,
             Replica::class,
             Mirror::class,
         ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class Local : RoomDatabase() {
@@ -152,8 +158,10 @@ abstract class Local : RoomDatabase() {
 @Dao
 abstract class Store {
     @Query("DELETE FROM Account") abstract fun clearAccounts()
-    @Transaction open fun replaceAccounts(list:List<Account>) {
-        require(list.any { it.active && it.admin } && list.distinctBy { it.name }.size==list.size)
+
+    @Transaction
+    open fun replaceAccounts(list: List<Account>) {
+        require(list.any { it.active && it.admin } && list.distinctBy { it.name }.size == list.size)
         clearAccounts()
         list.forEach { putAccount(it) }
     }
@@ -170,35 +178,46 @@ abstract class Store {
     @Query("SELECT * FROM Movement WHERE product=:id ORDER BY id DESC")
     abstract fun history(id: Long): List<Movement>
 
-    @Query("SELECT * FROM Expense ORDER BY id DESC") abstract fun expenses():List<Expense>
-    @Query("SELECT * FROM Quote ORDER BY day DESC,id DESC") abstract fun quotes():List<Quote>
-    @Insert protected abstract fun addExpense(e:Expense)
-    @Insert protected abstract fun addQuotes(q:List<Quote>)
+    @Query("SELECT * FROM Expense ORDER BY id DESC") abstract fun expenses(): List<Expense>
+
+    @Query("SELECT * FROM Quote ORDER BY day DESC,id DESC") abstract fun quotes(): List<Quote>
+
+    @Insert protected abstract fun addExpense(e: Expense)
+
+    @Insert protected abstract fun addQuotes(q: List<Quote>)
 
     @Transaction
-    open fun spend(e:Expense) {
+    open fun spend(e: Expense) {
         permit(e.actor)
-        require(e.id==0L && e.category in categories && e.amount in 1..MAX_COUNT)
+        require(e.id == 0L && e.category in categories && e.amount in 1..MAX_COUNT)
         require(!java.time.LocalDate.parse(e.day).isAfter(java.time.LocalDate.now()))
-        require(closed(e.day)==null) { "Día cerrado" }
-        require(expenses().filter { it.day==e.day }.sumOf { it.amount } <= MAX_COUNT-e.amount)
+        require(closed(e.day) == null) { "Día cerrado" }
+        require(expenses().filter { it.day == e.day }.sumOf { it.amount } <= MAX_COUNT - e.amount)
         addExpense(e)
     }
 
     @Transaction
-    open fun purchase(actor:String, lines:List<Quote>) {
+    open fun purchase(actor: String, lines: List<Quote>) {
         permit(actor)
         require(lines.isNotEmpty())
         lines.forEach {
-            require(it.id==0L && it.actor==actor && it.vendor.isNotBlank() && it.unit.isNotBlank()
-                && it.item.isNotBlank() && it.price in 1..MAX_COUNT)
+            require(
+                it.id == 0L &&
+                    it.actor == actor &&
+                    it.vendor.isNotBlank() &&
+                    it.unit.isNotBlank() &&
+                    it.item.isNotBlank() &&
+                    it.price in 1..MAX_COUNT
+            )
             require(!java.time.LocalDate.parse(it.day).isAfter(java.time.LocalDate.now()))
         }
         addQuotes(lines)
     }
 
     @Query("SELECT * FROM DayClose ORDER BY day DESC") abstract fun closures(): List<DayClose>
+
     @Query("SELECT * FROM DayClose WHERE day=:day") abstract fun closed(day: String): DayClose?
+
     @Insert protected abstract fun insertClose(entry: DayClose)
 
     @Transaction
@@ -209,8 +228,14 @@ abstract class Store {
         val rows = sales().filter { stamp(it.date).toLocalDate().toString() == day }
         require(rows.map { it.id } == ids) { "Las ventas cambiaron. Revisa el resumen." }
         require(amounts.size == 6 && amounts.all { it in 0..MAX_COUNT })
-        require(amounts.last() <= rows.filter { it.method == "Tarjeta" }.sumOf { it.totalNio })
-        insertClose(reconcile(actor, day, rows, amounts).copy(spent=expenses().filter { it.day==day }.sumOf { it.amount }))
+        require(
+            amounts.last() <=
+                rows.filter { it.method == "Tarjeta" }.sumOf { it.totalNio }.coerceAtLeast(0)
+        )
+        insertClose(
+            reconcile(actor, day, rows, amounts)
+                .copy(spent = expenses().filter { it.day == day }.sumOf { it.amount })
+        )
     }
 
     @Query("SELECT * FROM Sale ORDER BY id DESC") abstract fun sales(): List<Sale>
@@ -361,12 +386,16 @@ abstract class Store {
         expected: Long,
         currency: String = "NIO",
         rate: Long = 0L,
+        discounts: Map<Long, Int> = emptyMap(),
+        customer: String = "",
     ): Sale {
         permit(actor, false)
         receipt(token)?.let {
             return it
         }
         require(cart.isNotEmpty() && method in methods) { "Revisa el carrito" }
+        require(customer.length <= 120 && customer.none { it.isISOControl() })
+        require(discounts.keys.all { it in cart }) { "Revisa los descuentos" }
         var total = 0L
         val lines =
             cart.map { (id, n) ->
@@ -374,8 +403,9 @@ abstract class Store {
                 require(!p.archived && n in 1..p.stock) {
                     "Sin existencias suficientes de ${p.name}"
                 }
-                total = Math.addExact(total, p.price * n)
-                "$n × ${p.name} [${p.sku}] · ${money(p.price)} c/u = ${money(p.price*n)}"
+                val row = Part(p.id, p.syncId, p.name, n, p.price, p.cost, discounts[id] ?: 0)
+                total = Math.addExact(total, row.net)
+                row
             }
         require(total == expected) { "El precio cambió. Revisa el carrito" }
         require(currency == "NIO" || currency == "USD") { "Moneda inválida" }
@@ -386,7 +416,10 @@ abstract class Store {
         require(due > 0) { "El monto es menor de un centavo" }
         val received = if (method == methods.first()) cash else due
         require(received >= due) { "Efectivo insuficiente" }
-        val detail = lines.joinToString("\n") + if (inUsd) "\nSubtotal · ${money(total)}" else ""
+        val local = if (inUsd) nio(due, rate) else total
+        val detail =
+            lines.joinToString("\n") { it.label() } +
+                if (inUsd) "\nSubtotal · ${money(total)}" else ""
         val s =
             Sale(
                 token,
@@ -397,7 +430,9 @@ abstract class Store {
                 detail,
                 currency = currency,
                 rate = if (inUsd) rate else 0L,
-                totalNio = if (inUsd) nio(due, rate) else total,
+                totalNio = local,
+                client = customer.trim().replace(Regex("""\s+"""), " "),
+                parts = packParts(allocate(lines, due, local)),
             )
         require(closed(stamp(s.date).toLocalDate().toString()) == null) {
             "La caja de hoy está cerrada. Podrás vender mañana."
@@ -410,4 +445,165 @@ abstract class Store {
         }
         return s.copy(id = number)
     }
+
+    @Query("SELECT * FROM Sale WHERE id=:number") abstract fun byNumber(number: Long): Sale?
+
+    @Query("SELECT * FROM Sale WHERE origin=:number") abstract fun refunds(number: Long): List<Sale>
+
+    @Query("SELECT * FROM Movement WHERE reason=:label AND delta<0 ORDER BY id")
+    abstract fun soldItems(label: String): List<Movement>
+
+    @Query("SELECT * FROM Delivery ORDER BY at DESC") abstract fun deliveries(): List<Delivery>
+
+    @Query("SELECT * FROM Delivery WHERE token=:token")
+    abstract fun delivery(token: String): Delivery?
+
+    @Insert protected abstract fun addDelivery(batch: Delivery)
+
+    fun originalRows(s: Sale): List<Part> {
+        if (s.parts.isNotEmpty()) return unpackParts(s.parts)
+        // 4.1 stored a formatted receipt and movements in matching insertion order.
+        val moves = soldItems("Venta #${s.id}")
+        val text = s.detail.lines().filterNot { it.startsWith("Subtotal · ") }
+        if (
+            moves.isEmpty() ||
+                moves.size != text.size ||
+                moves.distinctBy { it.product }.size != moves.size
+        )
+            return emptyList()
+        val rows =
+            moves.mapIndexed { i, m ->
+                val p = product(m.product) ?: return emptyList()
+                val n = -m.delta
+                if (!text[i].startsWith("$n × ")) return emptyList()
+                val value = text[i].substringAfterLast(" c/u = C$ ", "").replace(",", "")
+                val amount =
+                    if (value.isEmpty() && moves.size == 1 && s.currency == "NIO") s.total
+                    else cents(value)
+                if (amount <= 0 || amount % n != 0L) return emptyList()
+                Part(p.id, p.syncId, p.name, n, amount / n, -1)
+            }
+        val sum = rows.sumOf { it.net }
+        return if ((if (s.currency == "USD") usd(sum, s.rate) else sum) == s.total)
+            allocate(rows, s.total, s.totalNio)
+        else emptyList()
+    }
+
+    @Transaction
+    open fun refund(
+        actor: String,
+        token: String,
+        number: Long,
+        productId: Long,
+        qty: Int,
+        previous: Int,
+        reason: String,
+    ): Sale {
+        permit(actor)
+        receipt(token)?.let {
+            require(it.origin == number)
+            return it
+        }
+        val sale = requireNotNull(byNumber(number))
+        require(!sale.returned() && reason.isNotBlank() && reason.length <= 120) {
+            "Indica el motivo."
+        }
+        val row =
+            requireNotNull(originalRows(sale).singleOrNull { it.product == productId }) {
+                "No se pudo identificar la partida original."
+            }
+        val already =
+            refunds(number)
+                .flatMap { unpackParts(it.parts) }
+                .filter { it.product == productId }
+                .sumOf { it.qty }
+        require(already == previous) { "Las devoluciones cambiaron. Revisa la factura." }
+        val portion = row.portion(already, qty)
+        val p = requireNotNull(product(productId))
+        require(p.syncId == row.key && p.stock.toLong() + qty <= 999999L) {
+            "Revisa las existencias."
+        }
+        val ret =
+            Sale(
+                token,
+                actor,
+                sale.method,
+                -portion.paid,
+                0,
+                "Devolución de factura #$number\n${portion.qty} × ${row.name}\nMotivo · ${reason.trim()}",
+                currency = sale.currency,
+                rate = sale.rate,
+                totalNio = -portion.local,
+                client = sale.client,
+                origin = number,
+                parts = packParts(listOf(portion)),
+            )
+        require(closed(ret.dayOf().toString()) == null) { "La caja de hoy está cerrada." }
+        val id = issue(ret)
+        putProduct(p.copy(stock = p.stock + qty))
+        record(Movement(productId, qty, "Devolución #$id · Venta #$number · $reason", actor))
+        return ret.copy(id = id)
+    }
+
+    @Transaction
+    open fun receive(
+        actor: String,
+        token: String,
+        vendor: String,
+        ref: String,
+        lines: List<Intake>,
+    ) {
+        permit(actor)
+        if (delivery(token) != null) return
+        require(vendor.isNotBlank() && lines.isNotEmpty()) { "Revisa el proveedor y las partidas." }
+        if (ref.isNotBlank())
+            require(
+                deliveries().none {
+                    canonical(it.vendor) == canonical(vendor) && canonical(it.ref) == canonical(ref)
+                }
+            ) {
+                "Ya se recibió esa factura de este proveedor."
+            }
+        require(lines.distinctBy { it.product.sku.trim().lowercase() }.size == lines.size) {
+            "Agrupa las cantidades del mismo producto."
+        }
+        val now = System.currentTimeMillis()
+        val parts =
+            lines.map { (p, q, cost) ->
+                require(q in 1..999999 && cost in 1L..999999999L && !p.archived) {
+                    "Revisa cantidades y costos."
+                }
+                val id =
+                    if (p.id == 0L) {
+                        save(actor, p.copy(cost = cost, stock = 0))
+                        requireNotNull(productByKey(p.syncId)).id
+                    } else {
+                        require(product(p.id) == p) { "Cambió ${p.name}. Selecciónalo de nuevo." }
+                        p.id
+                    }
+                require(p.stock.toLong() + q <= 999999) { "Demasiadas unidades de ${p.name}." }
+                val stored = requireNotNull(product(id))
+                putProduct(stored.copy(cost = cost, stock = stored.stock + q))
+                record(Movement(id, q, "Recepción · $vendor · $ref", actor, now))
+                Part(id, p.syncId, p.name, q, cost, cost)
+            }
+        require(parts.fold(0L) { a, r -> Math.addExact(a, r.net) } <= MAX_COUNT)
+        addQuotes(
+            parts.map {
+                Quote(
+                    vendor.trim(),
+                    it.name,
+                    "unidad",
+                    it.cost,
+                    stamp(now).toLocalDate().toString(),
+                    ref.trim(),
+                    actor,
+                )
+            }
+        )
+        addDelivery(Delivery(token, actor, vendor.trim(), ref.trim(), packParts(parts), now))
+    }
+
+    @Query("SELECT * FROM Product WHERE syncId=:key")
+    abstract fun productByKey(key: String): Product?
 }

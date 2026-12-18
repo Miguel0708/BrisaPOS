@@ -73,7 +73,7 @@ class UpgradeTest {
 
         fun open() =
             Room.databaseBuilder(context, Local::class.java, file)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .allowMainThreadQueries()
                 .build()
 
@@ -83,7 +83,7 @@ class UpgradeTest {
             val d = migrated.store()
             check(d.login("ana", "pruebaV1").admin)
             check(!d.login("luz", "pruebaV1").admin)
-            check(migrated.openHelper.readableDatabase.version == 4)
+            check(migrated.openHelper.readableDatabase.version == 5)
             ids = d.products().associate { it.id to it.syncId }
             check(ids.keys == setOf(7L, 13L))
             check(ids.values.none { it.isBlank() } && ids.values.toSet().size == 2)
@@ -98,6 +98,10 @@ class UpgradeTest {
             check(sale.id == 12L && sale.received == 3000L && sale.detail == "2 × Café")
             check(sale.actor == "luz" && sale.date == 1700010000000L && sale.method == "Efectivo")
             check(d.receipt("v1-12") == sale)
+            val prior=d.originalRows(sale).single()
+            check(prior.qty==2 && prior.unit==1250L && prior.cost<0)
+            check(d.originalRows(sale.copy(detail="2 × Café [C1] · C$ 12.50 c/u = C$ 25.00")).single()==prior)
+            check(summarize(listOf(sale),emptyList(),sale.dayOf(),sale.dayOf()).missing==1)
             d.closeDay("ana",stamp(sale.date).toLocalDate().toString(),listOf(12L),listOf(2500L,0L,0L,0L,0L,0L))
             check(runCatching { d.adjust("luz", 7, "Salida", 1, "Merma") }.isFailure)
             d.adjust("ana", 7, "Entrada", 3, "Reposición")

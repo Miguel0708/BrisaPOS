@@ -141,13 +141,25 @@ internal data class Record(
     }
 }
 
-internal interface BusinessCloud : CloudTransport { fun received(events:Map<String,String>) }
+internal interface BusinessCloud : CloudTransport {
+    fun received(events: Map<String, String>)
+}
 
-internal data class SharedBook(val hub: String, val items: Map<String, Record>, val events:Map<String,String> = emptyMap()) {
+internal data class SharedBook(
+    val hub: String,
+    val items: Map<String, Record>,
+    val events: Map<String, String> = emptyMap(),
+) {
     fun bytes(): ByteArray {
         val list = JSONArray()
         for (item in items.toSortedMap().values) list.put(item.json())
-        return JSONObject().put("v", 2).put("hub", hub).put("items", list).put("events",JSONObject(events)).toString().toByteArray()
+        return JSONObject()
+            .put("v", 2)
+            .put("hub", hub)
+            .put("items", list)
+            .put("events", JSONObject(events))
+            .toString()
+            .toByteArray()
     }
 
     companion object {
@@ -163,7 +175,11 @@ internal data class SharedBook(val hub: String, val items: Map<String, Record>, 
                     require(items.put(record.fields.syncId, record) == null)
                 }
                 val events = obj.optJSONObject("events") ?: JSONObject()
-                SharedBook(hub, items,events.keys().asSequence().associateWith { events.getString(it) })
+                SharedBook(
+                    hub,
+                    items,
+                    events.keys().asSequence().associateWith { events.getString(it) },
+                )
             } catch (e: Exception) {
                 throw IllegalArgumentException(
                     "Archivo de inventario incompatible o dañado. No se reemplazó."
@@ -178,21 +194,63 @@ class InventorySync(private val db: Local, private val transport: CloudTransport
     // Read, decrypt and compare without importing records or modifying WebDAV.
     fun inspect(actor: String): String {
         dao.permit(actor)
-        val remote = SharedBook.parse(requireNotNull(transport.read()) {
-            "No se encontró la base de Brisa en Drive."
-        }.bytes)
-        return db.runInTransaction(Callable {
-            dao.permit(actor)
-            require(dao.replica()?.hub == remote.hub) { "El archivo corresponde a otro inventario." }
-            val local = dao.products().associateBy { it.syncId }
-            val different = (local.keys + remote.items.keys).count { id ->
-                val r = remote.items[id]
-                r == null || local[id]?.copy(id = 0) != r.fields.copy(id = 0, stock = r.stock)
+        val remote =
+            SharedBook.parse(
+                requireNotNull(transport.read()) { "No se encontró la base de Brisa en Drive." }
+                    .bytes
+            )
+        return db.runInTransaction(
+            Callable {
+                dao.permit(actor)
+                require(dao.replica()?.hub == remote.hub) {
+                    "El archivo corresponde a otro inventario."
+                }
+                val local = dao.products().associateBy { it.syncId }
+                val different =
+                    (local.keys + remote.items.keys).count { id ->
+                        val r = remote.items[id]
+                        r == null ||
+                            local[id]?.copy(id = 0) != r.fields.copy(id = 0, stock = r.stock)
+                    }
+                "Lectura correcta · ${remote.items.size} productos en la nube. " +
+                    if (different == 0) "El catálogo coincide."
+                    else "Productos con diferencias pendientes: $different."
             }
-            "Lectura correcta · ${remote.items.size} productos en la nube. " +
-                if (different == 0) "El catálogo coincide."
-                else "Productos con diferencias pendientes: $different."
-        })
+        )
+    }
+
+    internal fun inventoryCopy(actor: String, input: SharedBook?): SharedBook =
+        db.runInTransaction(
+            Callable {
+                dao.permit(actor)
+                val hub = dao.replica()?.hub.orEmpty()
+                require(hub.isNotEmpty() && (input == null || input.hub == hub)) {
+                    "La copia no pertenece a este negocio."
+                }
+                require(transport === FolderFile && input?.events.isNullOrEmpty())
+                combine(actor, SyncMode.AUTO, input)
+            }
+        )
+
+    // Read-only on Drive. Keep unsent device deltas in the mirrors until the next upload.
+    fun download(actor: String): Boolean {
+        dao.permit(actor)
+        val remote =
+            SharedBook.parse(
+                requireNotNull(transport.read()) { "Falta el inventario en Drive." }.bytes
+            )
+        val local =
+            db.runInTransaction(
+                Callable {
+                    dao.permit(actor)
+                    combine(actor, SyncMode.AUTO, remote)
+                }
+            )
+        if (transport is BusinessCloud)
+            transport.received(
+                remote.events.filterKeys { !it.startsWith(dao.replica()!!.device + "/") }
+            )
+        return local != remote
     }
 
     fun run(actor: String, mode: SyncMode = SyncMode.AUTO) {
@@ -207,13 +265,21 @@ class InventorySync(private val db: Local, private val transport: CloudTransport
             }
             val remote = file?.let { SharedBook.parse(it.bytes) }
             val local = db.runInTransaction(Callable { combine(actor, mode, remote) })
-            if(transport is BusinessCloud) transport.received(local.events.filterKeys { !it.startsWith(dao.replica()!!.device+"/") })
+            if (transport is BusinessCloud)
+                transport.received(
+                    local.events.filterKeys { !it.startsWith(dao.replica()!!.device + "/") }
+                )
             if (local == remote) return
             try {
                 if (transport.write(local.bytes(), file?.etag)) return
             } catch (e: UnconfirmedWrite) {
                 // Never replay a PUT blindly. Re-read even when the server lost the reply.
-                val confirmed = try { transport.read() } catch (_: IllegalArgumentException) { throw e }
+                val confirmed =
+                    try {
+                        transport.read()
+                    } catch (_: IllegalArgumentException) {
+                        throw e
+                    }
                 if (confirmed != null && SharedBook.parse(confirmed.bytes) == local) return
                 if (mode == SyncMode.CREATE || it > 0) throw e
             }
@@ -224,7 +290,10 @@ class InventorySync(private val db: Local, private val transport: CloudTransport
         )
     }
 
-    internal fun bootstrap(actor:String,book:SharedBook) { combine(actor,SyncMode.JOIN,book) }
+    internal fun bootstrap(actor: String, book: SharedBook) {
+        combine(actor, SyncMode.JOIN, book)
+    }
+
     private fun combine(actor: String, mode: SyncMode, remote: SharedBook?): SharedBook {
         dao.permit(actor, mode != SyncMode.AUTO)
         val replica = dao.replica() ?: Replica()
@@ -266,13 +335,15 @@ class InventorySync(private val db: Local, private val transport: CloudTransport
         }
         if (changes.isNotEmpty()) dao.saveMirrors(changes)
         if (replica.hub != hub) dao.saveReplica(replica.copy(hub = hub))
-        val events=remote?.events?.toMutableMap() ?: mutableMapOf()
-        if(transport is BusinessCloud) {
-            for((key,value) in ledger(dao,device)) {
-                val prev=events.put(key,value)
-                require(prev==null || prev==value) { "Movimiento duplicado con datos diferentes." }
+        val events = remote?.events?.toMutableMap() ?: mutableMapOf()
+        if (transport is BusinessCloud) {
+            for ((key, value) in ledger(dao, device)) {
+                val prev = events.put(key, value)
+                require(prev == null || prev == value) {
+                    "Movimiento duplicado con datos diferentes."
+                }
             }
         }
-        return SharedBook(hub, joined,events)
+        return SharedBook(hub, joined, events)
     }
 }

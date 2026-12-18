@@ -26,7 +26,7 @@ class UsbTest {
             assertArrayEquals(byteArrayOf(29, 86, 1), data.takeLast(3).toByteArray())
             val content = data.toString(Charsets.US_ASCII)
             assertTrue("Comprobante #17" in content)
-            assertTrue("1 x Cafe [017]" in content)
+            assertTrue("1 x Cafe" in content)
             assertTrue("Cambio: " + money(250, "USD") in content)
             assertTrue("TOTAL " + money(250, "USD") in content)
             assertTrue(rateText(s.rate) in content)

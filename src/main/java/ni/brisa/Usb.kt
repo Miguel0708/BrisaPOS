@@ -45,17 +45,16 @@ private fun InputDevice.externalKeyboard(): Boolean =
 /** HID scanners send ordinary key events and need no USB permission. */
 class HidScanner(context: Context? = null) {
     private val prefs = context?.applicationContext?.usbPrefs()
-    private val buffer = StringBuilder()
-    private var source = -1
-    private var last = 0L
-    private var overflow = false
 
-    fun reset() {
-        buffer.clear()
-        overflow = false
-        last = 0L
-        source = -1
+    private class Scan {
+        val buffer = StringBuilder()
+        var last = 0L
+        var overflow = false
     }
+
+    private val inputs = mutableMapOf<Int, Scan>()
+
+    fun reset() = inputs.clear()
 
     fun handle(e: KeyEvent, onCode: (String) -> Unit): Boolean {
         val device = e.device ?: return false
@@ -63,7 +62,7 @@ class HidScanner(context: Context? = null) {
         val mode = prefs?.getString(SCANNER, AUTO) ?: AUTO
         if (mode == DISABLED || (mode != AUTO && mode != device.descriptor)) return false
         if (e.isCtrlPressed || e.isAltPressed || e.isMetaPressed) {
-            reset()
+            inputs.remove(device.id)
             return false
         }
         val enter =
@@ -84,14 +83,17 @@ class HidScanner(context: Context? = null) {
 
     // Reject truncated identifiers instead of treating a suffix as another product.
     internal fun accept(device: Int, time: Long, char: Char?, onCode: (String) -> Unit) {
-        if (device != source || time - last !in 0L..400L) reset()
-        source = device
-        last = time
+        val scan = inputs.getOrPut(device) { Scan() }
+        if (time - scan.last !in 0L..400L) {
+            scan.buffer.clear()
+            scan.overflow = false
+        }
+        scan.last = time
         if (char == null) {
-            val result = if (overflow) "" else buffer.toString().trim()
-            reset()
-            if (result.isNotEmpty()) onCode(result)
-        } else if (buffer.length < 120) buffer.append(char) else overflow = true
+            inputs.remove(device)
+            if (!scan.overflow)
+                scan.buffer.toString().trim().takeIf { it.isNotEmpty() }?.let(onCode)
+        } else if (scan.buffer.length < 120) scan.buffer.append(char) else scan.overflow = true
     }
 }
 
@@ -105,7 +107,12 @@ internal object EscPos {
             .replace('·', '-')
             .replace(Regex("[^ -~]"), " ")
 
-    fun ticket(s: Sale?, columns: Int, style:InvoiceStyle=InvoiceStyle(), estimate: Estimate? = null): ByteArray {
+    fun ticket(
+        s: Sale?,
+        columns: Int,
+        style: InvoiceStyle = InvoiceStyle(),
+        estimate: Estimate? = null,
+    ): ByteArray {
         require(s == null || estimate == null)
         require(columns == 32 || columns == 48)
         val out = ByteArrayOutputStream()
@@ -121,13 +128,13 @@ internal object EscPos {
             out.write(remaining.toByteArray(Charsets.US_ASCII))
             out.write(10)
         }
-        val rule = "-".repeat(columns)
+        val rule = "-".repeat(columns - 1)
         command(27, 64, 27, 97, 1, 27, 69, 1)
         out.write(style.raster(columns))
         line(style.name)
         command(27, 69, 0)
-        if(style.address.isNotBlank()) line(style.address)
-        if(style.phone.isNotBlank()) line("Tel. "+style.phone)
+        if (style.address.isNotBlank()) line(style.address)
+        if (style.phone.isNotBlank()) line("Tel. " + style.phone)
         if (estimate != null) {
             command(27, 69, 1)
             line("COTIZACION")
@@ -140,12 +147,17 @@ internal object EscPos {
             line("Cant. x Producto")
             line("Precio unitario / Importe")
             line(rule)
-            for (row in estimate.lines) {
-                line("${row.quantity} x ${row.name} [${row.sku}]")
+            for ((i, row) in estimate.lines.withIndex()) {
+                if (i > 0) line("")
+                line("${row.quantity} x ${row.name}")
+                if (row.discount > 0) line("Descuento " + percent(row.discount))
                 val unit = "${money(row.unit)} c/u"
                 val amount = "= ${money(row.subtotal)}"
                 if (unit.length + 1 + amount.length <= columns) line("$unit $amount")
-                else { line(unit); line(amount) }
+                else {
+                    line(unit)
+                    line(amount)
+                }
             }
             line(rule)
             command(27, 69, 1)
@@ -164,42 +176,56 @@ internal object EscPos {
             line("$columns columnas")
         } else {
             fun amount(value: Long) = money(value, s.currency)
-            line("Comprobante #" + s.id)
+            line(if (s.returned()) "DEVOLUCION #" + s.id else "Comprobante #" + s.id)
+            if (s.client.isNotBlank()) line("Cliente: " + s.client)
             line(date(s.date))
             command(27, 97, 0)
             line("Atendio: " + s.actor)
             line(rule)
-            line("Cant. x Producto")
-            line("Precio unitario / Importe")
-            line(rule)
-            s.detail.lineSequence().forEach { row ->
-                if(row.contains("] · ") && row.contains(" c/u = ")) {
-                    line(row.substringBeforeLast("] · ")+"]")
-                    val amountLine=row.substringAfterLast("] · ")
-                    if(amountLine.length<=columns) line(amountLine)
+            val rows = unpackParts(s.parts)
+            if (rows.isNotEmpty() && !s.returned()) {
+                rows.forEachIndexed { i, row ->
+                    if (i > 0) line("")
+                    line("${row.qty} x ${row.name}")
+                    if (row.discount > 0) line("Descuento " + percent(row.discount))
+                    val left = money(row.unit) + " c/u"
+                    val right = money(row.net)
+                    val space = columns - 1 - left.length - right.length
+                    if (space > 0) line(left + " ".repeat(space) + right)
                     else {
-                        line(amountLine.substringBeforeLast(" = "))
-                        line("= "+amountLine.substringAfterLast(" = "))
+                        line(left)
+                        line("Importe " + right)
                     }
-                } else line(row)
+                }
+                if (s.currency == "USD") line("Subtotal " + money(rows.sumOf { it.net }))
+            } else {
+                s.cleanDetail().lineSequence().forEachIndexed { i, row ->
+                    if (i > 0 && !s.returned()) line("")
+                    if (" c/u = " in row && " · " in row) {
+                        line(row.substringBeforeLast(" · "))
+                        line(row.substringAfterLast(" · "))
+                    } else line(row)
+                }
             }
             line(rule)
             command(27, 69, 1)
-            line("TOTAL " + amount(s.total))
+            line(if (s.returned()) "REEMBOLSO " + amount(-s.total) else "TOTAL " + amount(s.total))
             command(27, 69, 0)
             if (s.currency == "USD") {
                 if (s.rate > 0) line("1 USD = C$ " + rateText(s.rate))
                 line("Equivalente: " + money(s.totalNio))
             }
             line("Pago: " + s.method)
-            if (s.method == methods.first()) {
+            if (!s.returned() && s.method == methods.first()) {
                 line("Recibido: " + amount(s.received))
                 line("Cambio: " + amount(s.received - s.total))
             }
             command(27, 97, 1)
-            if(style.thanks.isNotBlank()) line(style.thanks)
+            if (style.thanks.isNotBlank()) line(style.thanks)
         }
-        command(27, 97, 0, 10, 10, 10, 10, 29, 86, 1)
+        command(27, 97, 0)
+        repeat(style.feed.coerceIn(0, 5)) { command(10) }
+        command(29, 86, 1)
         return out.toByteArray()
     }
 
@@ -283,7 +309,7 @@ private fun Context.detectPeripherals(): Peripherals {
                     inputs
                         .getInputDevice(id)
                         ?.takeIf { it.externalKeyboard() }
-                        ?.let { Reader(it.descriptor, it.name) }
+                        ?.let { Reader(it.descriptor, "${it.name} · HID $id") }
                 }
             }
             .getOrDefault(emptyList())
@@ -332,7 +358,12 @@ private suspend fun UsbManager.authorize(context: Context, p: Printer) {
 
 private val printLock = Mutex()
 
-private suspend fun Context.printUsb(printer: Printer, sale: Sale?, columns: Int, estimate: Estimate?) {
+private suspend fun Context.printUsb(
+    printer: Printer,
+    sale: Sale?,
+    columns: Int,
+    estimate: Estimate?,
+) {
     val usb =
         getSystemService(UsbManager::class.java) ?: throw IOException("USB host no disponible.")
     if (!printLock.tryLock()) throw IOException("Ya hay una impresión en curso.")
@@ -350,7 +381,7 @@ private suspend fun Context.printUsb(printer: Printer, sale: Sale?, columns: Int
                         "La impresora está ocupada. Cierra otras aplicaciones de impresión."
                     )
                 try {
-                    val data = EscPos.ticket(sale, columns,invoiceStyle(this@printUsb),estimate)
+                    val data = EscPos.ticket(sale, columns, invoiceStyle(this@printUsb), estimate)
                     EscPos.sendAll(data) { offset, count ->
                         connection.bulkTransfer(port.output, data, offset, count, 5000)
                     }
@@ -399,7 +430,10 @@ private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
             ?: printers.singleOrNull()?.takeIf { model.isNullOrEmpty() && !it.generic }
     val printScope = rememberCoroutineScope()
     panel {
-        title(if (settings) "Impresora USB" else if (estimate != null) "Imprimir cotización" else "Imprimir recibo")
+        title(
+            if (settings) "Impresora USB"
+            else if (estimate != null) "Imprimir cotización" else "Imprimir recibo"
+        )
         if (printers.isEmpty()) {
             note(
                 "Conecta una impresora térmica ESC/POS al puerto USB OTG o a un hub con alimentación."
@@ -444,7 +478,9 @@ private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
                 printScope.launch {
                     try {
                         context.printUsb(destination, s, width, estimate)
-                        status = if (estimate != null) "Cotización enviada a la impresora." else "Enviado a la impresora. Revisa el recibo."
+                        status =
+                            if (estimate != null) "Cotización enviada a la impresora."
+                            else "Enviado a la impresora. Revisa el recibo."
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: IOException) {
@@ -477,6 +513,17 @@ private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
                 mode = if (it == "Apagado") DISABLED else AUTO
                 prefs.edit().putString(SCANNER, mode).apply()
             }
+            note(
+                "${hardware.keyboards.size} dispositivos HID. Para dos lectores simultáneos conecta ambos al hub y elige Automático."
+            )
+            var add by remember { mutableStateOf(prefs.getBoolean("scanAdd", false)) }
+            choices(listOf("Buscar", "Agregar en Caja"), if (add) "Agregar en Caja" else "Buscar") {
+                add = it == "Agregar en Caja"
+                prefs.edit().putBoolean("scanAdd", add).apply()
+            }
+            note(
+                "Agregar en Caja suma una unidad por lectura. Buscar conserva las últimas lecturas en pantalla."
+            )
             if (hardware.keyboards.isEmpty()) note("No hay teclados HID externos conectados.")
             if (mode == AUTO)
                 note(
@@ -497,3 +544,5 @@ private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
         }
     }
 }
+
+internal fun Context.autoAdd() = usbPrefs().getBoolean("scanAdd", false)

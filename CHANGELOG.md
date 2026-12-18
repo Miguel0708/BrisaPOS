@@ -1,5 +1,13 @@
 # Historial de versiones
 
+## 4.2 · Código de versión 11
+
+- Lecturas HID simultáneas, descuentos, nombre opcional y tickets con menos avance y sin códigos de producto.
+- Historial de facturas, reimpresión y devoluciones parciales con reintegro de existencias.
+- Recepciones por foto o manuales, comparación de precios y actualización del costo.
+- Ganancia por producto y período, cortes históricos y salidas por impuestos.
+- Transferencia manual con Drive y copias de inventario cifradas. La migración de Room 4 a 5 conserva las ventas anteriores.
+
 ## 4.1 · Código de versión 10
 
 - Caja permite cotizar un producto o un carrito completo y pasar al cobro conservando las cantidades.

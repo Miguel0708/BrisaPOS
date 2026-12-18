@@ -30,10 +30,10 @@ class EstimateTest {
                 val bytes = EscPos.ticket(null,width,InvoiceStyle("El Patio","8888"),quote)
                 val out = bytes.decodeToString()
                 check("COTIZACION" in out && "NO ES COMPROBANTE DE PAGO" in out)
-                check("El Patio" in out && "Tel. 8888" in out && "Cafe [001]" in out)
+                check("El Patio" in out && "Tel. 8888" in out && "Cafe" in out)
                 check("TOTAL COTIZADO "+money(quote.total) in out)
                 check("Pago:" !in out && "Cambio:" !in out && "Comprobante #" !in out)
-                if (quote == doc) check("3 x Pan [002]" in out && "C$ 30.75" in out && "US$ 3.31" in out)
+                if (quote == doc) check("3 x Pan" in out && "C$ 30.75" in out && "US$ 3.31" in out)
                 repeat(2) { EscPos.sendAll(bytes) { _,n -> n } }
             }
             check(initial == d.products() && d.sales().isEmpty() && d.closures().isEmpty())

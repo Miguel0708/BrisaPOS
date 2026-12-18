@@ -1,6 +1,23 @@
-# Brisa POS 4.1
+# Brisa POS 4.2
 
 Sistema de punto de venta e inventario para Android. Permite vender sin internet, cobrar en córdobas y dólares, registrar gastos y cerrar la caja. En Caja, usa **Cotizar** para mostrar o imprimir un presupuesto y **Cobrar** para registrar una venta.
+
+## Novedades de la versión 4.2
+
+| Pantalla | Función |
+| --- | --- |
+| Caja | Busca y aplica descuentos porcentuales a productos o al carrito. El nombre del cliente es opcional. |
+| Inventario → Recepción de mercadería | Lee facturas de proveedor con la cámara o la galería, revisa costos y cantidades y confirma la entrada. |
+| Ventas → Facturas | Busca por fecha, hora, número, producto o nombre. Reimprime o devuelve unidades en la caja de origen. |
+| Ventas → Ganancias | Consulta las ventas netas y los márgenes por período y producto. Los tickets históricos sin costo no se incluyen en la ganancia. |
+| Ventas | Consulta clientes y cortes de esta caja. Registra pagos de impuestos. |
+| Ajustes → Dispositivos USB | Usa Automático para dos lectores HID con Enter o Tab. Activa Agregar en Caja para agregar con cada lectura. |
+| Ajustes → Factura | Ajusta el avance de papel antes del corte. Los tickets omiten el SKU. |
+| Ajustes → Nube | Sube o baja el inventario de la hoja vinculada. Guarda o combina una copia cifrada del catálogo en una carpeta de Drive desde el selector de Android. |
+
+La [guía de actualización](LEEME.txt) explica cómo actualizar la implementación actual de Apps Script conservando la URL y la clave. El script 4.2 añade la pestaña **Recepciones Brisa 4.2**. Para probar el script con una hoja simulada ejecuta `node drive-test.js` desde la raíz.
+
+Los reembolsos se registran localmente en una transacción junto con el reingreso de mercancía. El movimiento de dinero se realiza por separado. Solo el administrador puede devolver productos, recibir mercadería y consultar reportes. El registro de nombres permanece en el dispositivo.
 
 ## Cotizar una compra
 
@@ -13,9 +30,9 @@ Las cotizaciones dejan intactos el inventario y los reportes. No reservan produc
 
 ## Instalación
 
-[Descargar Brisa POS 4.1](https://github.com/Miguel0708/BrisaPOS/releases/tag/v4.1)
+[Descargar Brisa POS 4.2](https://github.com/Miguel0708/BrisaPOS/releases/tag/v4.2)
 
-Extrae el ZIP y abre `Brisa-POS-4.1.apk`. Si ya tienes Brisa, realiza una copia de seguridad y elige **Actualizar** sin desinstalar. Sigue la [guía de actualización](LEEME.txt) para activar los usuarios compartidos. Usa el [script de Google Drive](Brisa-Drive.txt) en la hoja original de tu negocio.
+Extrae el ZIP y abre `Brisa-POS-4.2.apk`. Si ya tienes Brisa, realiza una copia de seguridad y elige **Actualizar** sin desinstalar. Sigue la [guía de actualización](LEEME.txt) para activar los usuarios compartidos. Usa el [script de Google Drive](Brisa-Drive.txt) en la hoja original de tu negocio.
 
 - La plantilla con tres ejemplos ficticios se genera durante la compilación en `build/plantilla/Inventario-Brisa.xlsx`. También se incluye en el ZIP de MediaFire.
 - [Historial de versiones y verificación del APK](CHANGELOG.md)

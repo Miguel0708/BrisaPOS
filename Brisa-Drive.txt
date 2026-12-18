@@ -1,4 +1,4 @@
-// Brisa POS 4.0 · Pegar en Extensiones > Apps Script de una hoja privada.
+// Brisa POS 4.2 · Pegar en Extensiones > Apps Script de una hoja privada.
 const HEAD = ['SKU','Nombre','Categoría','Código de barras','Costo C$','Precio C$','Existencias','Stock mínimo']
 const META = '_Brisa32'
 const TABLES = ['Ventas','Gastos','Cierres']
@@ -143,12 +143,23 @@ function display(ss,tab,b) {
     [['Caja','Día','Usuario','Gasto C$','Categoría','Nota']],
     [['Caja','Día','Usuario','Venta C$','Balance','Efectivo','BAC','LAFISE','Banpro','Billetera','Gastos','Pendiente']]
   ]
+  const incoming=[['Caja Brisa','Fecha','Usuario','Proveedor','Factura','Producto','Cantidad','Costo unitario C$','Importe C$']]
   for(const value of Object.values(b.events||{})) {
     const [box,type,day,actor,n,description,...rest]=JSON.parse(value)
     const base=[box,typeof day==='number'?new Date(day):day,actor,n/100,description]
     if(type==='Venta') reports[0].push([...base,rest[0],rest[1],rest[2]/100,rest[3]])
+    if(type==='Recepción') {
+      const lines=JSON.parse(rest[3])
+      for(const row of lines) incoming.push([box,new Date(rest[1]),actor,description,rest[2],row[2],row[3],row[4]/100,row[7]/100])
+    }
     if(type==='Gasto') reports[1].push([...base,rest[0]])
     if(type==='Cierre') reports[2].push([...base,...rest.slice(1).map(v=>v/100)])
+  }
+  if(incoming.length>1) {
+    const name='Recepciones Brisa 4.2'
+    const dest=ss.getSheetByName(name)||ss.insertSheet(name)
+    if(!dest.getLastRow() || JSON.stringify(dest.getRange(1,1,1,9).getValues()[0])===JSON.stringify(incoming[0]))
+      grid(dest,incoming,true)
   }
   grid(tab,[[...HEAD,'Archivado','ID Brisa'],...rows(b)],true)
   reports.forEach((data,i)=>grid(ss.getSheetByName(TABLES[i]),data,true))

@@ -73,14 +73,14 @@ data class CloudConfig(
 }
 
 private const val MAX_PLAIN = 20 * 1024 * 1024
-private const val MAX_WIRE = MAX_PLAIN + 128 * 1024
+internal const val MAX_WIRE = MAX_PLAIN + 128 * 1024
 private const val SALT_BYTES = 16
 private const val IV_BYTES = 12
 private const val GCM = "AES/GCM/NoPadding"
 private const val TOO_LARGE = "El inventario de la nube supera el límite de 20 MiB"
 private const val WRONG_KEY = "Revisa la clave de inventario. El archivo no se pudo autenticar."
 
-private fun InputStream.limitedBytes(limit: Int): ByteArray {
+internal fun InputStream.limitedBytes(limit: Int): ByteArray {
     val out = ByteArrayOutputStream()
     val buf = ByteArray(16 * 1024)
     while (true) {

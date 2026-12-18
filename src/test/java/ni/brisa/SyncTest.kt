@@ -235,8 +235,8 @@ class SyncTest {
             methods.forEach { store.charge(actor,it,mapOf(1L to 1),it,1250,1250) }
             check(runCatching { store.spend(Expense(day,"caja",categories.first(),100,"")) }.isFailure)
             categories.forEach { store.spend(Expense(day,actor,it,100,"")) }
-            check(cashDue(store.sales(),store.expenses().sumOf { it.amount })==750L)
-            store.closeDay(actor,day,store.sales().map { it.id },listOf(750L,1250L,0L,0L,0L,1250L))
+            check(cashDue(store.sales(),store.expenses().sumOf { it.amount })==650L)
+            store.closeDay(actor,day,store.sales().map { it.id },listOf(650L,1250L,0L,0L,0L,1250L))
             check(store.closed(day)!!.balance()=="Caja cuadrada")
             check(runCatching { store.spend(Expense(day,actor,categories.first(),100,"")) }.isFailure)
             val draft=invoiceLines("Distribuidora\n2 Café C$ 12.50 25.00\nTotal 25.00").single()

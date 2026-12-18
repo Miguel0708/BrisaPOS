@@ -145,7 +145,7 @@ class Main : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val db =
             Room.databaseBuilder(applicationContext, Local::class.java, "brisa.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
         setContent {
             MaterialTheme(
@@ -177,8 +177,30 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
     var scanned by mutableStateOf("")
     val cloud = CloudSession(this)
     val team = Team(this)
-    fun signOut() {
+    val discounts = mutableStateMapOf<Long, Int>()
+    var deliveries by mutableStateOf(emptyList<Delivery>())
+    var scans by mutableStateOf(emptyList<String>())
+    var returnTo by mutableStateOf("")
+    var historySearch by mutableStateOf("")
+
+    fun clearBasket() {
         cart.clear()
+        discounts.clear()
+        scans = emptyList()
+    }
+
+    fun removeItem(id: Long) {
+        cart.remove(id)
+        discounts.remove(id)
+    }
+
+    fun lineTotal(p: Product) = discounted(p.price, cart[p.id] ?: 0, discounts[p.id] ?: 0)
+
+    fun signOut() {
+        deliveries = emptyList()
+        historySearch = ""
+        returnTo = ""
+        clearBasket()
         go("Caja")
         user = null
         ticket = null
@@ -191,6 +213,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         selected = null
         token = UUID.randomUUID().toString()
     }
+
     var scanHandler: ((String) -> Unit)?
         get() = host.onScan
         set(value) {
@@ -199,6 +222,15 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
 
     fun searchScan(code: String) {
         val hit = products.firstOrNull { it.code.equals(code, true) || it.sku.equals(code, true) }
+        scans = (listOf(code) + scans.filterNot { it == code }).take(4)
+        if (tab == "Caja" && hit != null && !hit.archived && host.autoAdd()) {
+            val qty = cart[hit.id] ?: 0
+            if (qty >= hit.stock) msg("Sin más existencias de ${hit.name}")
+            else cart[hit.id] = qty + 1
+            query = ""
+            scanned = ""
+            return
+        }
         query = code
         scanned = code
         onlyLow = false
@@ -247,8 +279,9 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                     rate = d.exchange() ?: 0L
                     users = d.accounts()
                     products = d.products()
-                    expenses = if(admin) d.expenses() else emptyList()
-                    quotes = if(admin) d.quotes() else emptyList()
+                    expenses = if (admin) d.expenses() else emptyList()
+                    deliveries = if (admin) d.deliveries() else emptyList()
+                    quotes = if (admin) d.quotes() else emptyList()
                     closures = if (admin) d.closures() else emptyList()
                     sales = if (admin) d.sales() else emptyList()
                     ready = true
@@ -256,7 +289,9 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                 if (user != null) cloud.request(previousProducts != products)
             } catch (e: Exception) {
                 msg(
-                    if(e is java.io.IOException) "Sin respuesta de la nube. Sincroniza antes de repetir." else if (e is IllegalArgumentException) e.message ?: "Revisa los datos"
+                    if (e is java.io.IOException)
+                        "Sin respuesta de la nube. Sincroniza antes de repetir."
+                    else if (e is IllegalArgumentException) e.message ?: "Revisa los datos"
                     else "No se pudo completar la operación"
                 )
             } finally {
@@ -266,7 +301,9 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
     }
 
     fun go(s: String) {
-        if(s=="Ventas") day=LocalDate.now()
+        if (s == "Ventas") day = LocalDate.now()
+        scans = emptyList()
+        returnTo = ""
         tab = s
         detail = ""
         query = ""
@@ -276,7 +313,14 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
     }
 
     fun back() {
-        if (detail.isNotEmpty()) detail = "" else go("Caja")
+        when {
+            detail == "Comprobante" || detail == "Cierre de caja" -> {
+                detail = returnTo
+                returnTo = ""
+            }
+            detail.isNotEmpty() -> detail = ""
+            else -> go("Caja")
+        }
     }
 
     @Composable
@@ -361,6 +405,12 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                                 ) {
                                     credentials(true)
                                 }
+                            detail == "Descuentos" -> stack { discountPanel() }
+                            admin && detail == "Recepción de mercadería" -> stack { intakePanel() }
+                            admin && detail == "Facturas" -> stack { historyPanel() }
+                            admin && detail == "Clientes" -> stack { clientsPanel() }
+                            admin && detail == "Historial de cortes" -> stack { cutsPanel() }
+                            admin && detail == "Ganancias" -> stack { marginPanel() }
                             admin && detail == "Salidas de dinero" -> stack { expensePanel() }
                             admin && detail == "Proveedores" -> stack { supplierPanel() }
                             admin && detail == "Importar Excel" -> stack { ExcelImport() }
@@ -401,15 +451,18 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         val first = users.isEmpty()
         var join by remember { mutableStateOf(false) }
         var confirm by remember { mutableStateOf("") }
-        if(first) {
+        if (first) {
             panel(true) {
-                note("BRISA POS   /   4.1",mint)
+                note("BRISA POS   /   4.2", mint)
                 title("Bienvenido a Brisa")
-                FilledTonalButton({join=!join},enabled=!busy) {
-                    Text(if(join) "Crear negocio nuevo" else "Conectarse a un negocio existente")
+                FilledTonalButton({ join = !join }, enabled = !busy) {
+                    Text(if (join) "Crear negocio nuevo" else "Conectarse a un negocio existente")
                 }
             }
-            if(join) { joinPanel();return }
+            if (join) {
+                joinPanel()
+                return
+            }
         }
         val old = if (login) null else target
         var name by remember { mutableStateOf(old?.name ?: "") }
@@ -425,7 +478,10 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
             }
         )
         note(
-            if (login) if(first) "Crea la cuenta del administrador." else if(team.linked) "Usuarios del negocio · Sin internet se usa la última copia." else "Acceso en este dispositivo."
+            if (login)
+                if (first) "Crea la cuenta del administrador."
+                else if (team.linked) "Usuarios del negocio · Sin internet se usa la última copia."
+                else "Acceso en este dispositivo."
             else "La contraseña debe tener al menos 8 caracteres."
         )
         panel {
@@ -444,8 +500,12 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                 ) {
                     manager = it == "Administrador"
                 }
-            if(!login && team.linked) field("Tu contraseña de administrador",confirm,secret=true){confirm=it}
-            action(if (first) "Crear y entrar" else if (login) "Entrar" else "Guardar", !busy && (login || !team.linked || !cloud.working)) {
+            if (!login && team.linked)
+                field("Tu contraseña de administrador", confirm, secret = true) { confirm = it }
+            action(
+                if (first) "Crear y entrar" else if (login) "Entrar" else "Guardar",
+                !busy && (login || !team.linked || !cloud.working),
+            ) {
                 val accountName = name
                 val password = pw
                 val isAdmin = manager
@@ -454,7 +514,14 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                         if (first) d.saveUser(null, accountName, password, true)
                         user = team.login(accountName, password)
                     } else {
-                        if(team.linked) team.change(confirm,accountName,password,isAdmin,if(old==null) "new" else "reset")
+                        if (team.linked)
+                            team.change(
+                                confirm,
+                                accountName,
+                                password,
+                                isAdmin,
+                                if (old == null) "new" else "reset",
+                            )
                         else d.saveUser(me, accountName, password, isAdmin, old != null)
                         detail = ""
                     }
@@ -496,8 +563,11 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
             option("Dispositivos USB", "Impresora y lector de códigos")
         }
         if (admin) {
-            title(if(team.linked) "Usuarios del negocio" else "Usuarios locales")
-            if(team.linked) note("Los cambios requieren internet. Se aplican en las demás cajas al sincronizar.")
+            title(if (team.linked) "Usuarios del negocio" else "Usuarios locales")
+            if (team.linked)
+                note(
+                    "Los cambios requieren internet. Se aplican en las demás cajas al sincronizar."
+                )
             action("＋  Crear usuario") {
                 target = null
                 detail = "Usuario"
@@ -513,12 +583,23 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                         Text("Restablecer contraseña")
                     }
                     if (a.name != me && team.linked) {
-                        var show by remember(a.name,a.active) { mutableStateOf(false) }
-                        var confirm by remember(a.name,a.active) { mutableStateOf("") }
-                        OutlinedButton({show=!show;confirm=""}){Text(if(show) "Cancelar" else if(a.active) "Desactivar" else "Activar")}
-                        if(show){
-                            field("Contraseña del administrador",confirm,secret=true){confirm=it}
-                            action("Confirmar",!busy && !cloud.working){task { team.change(confirm,a.name,op="toggle") }}
+                        var show by remember(a.name, a.active) { mutableStateOf(false) }
+                        var confirm by remember(a.name, a.active) { mutableStateOf("") }
+                        OutlinedButton({
+                            show = !show
+                            confirm = ""
+                        }) {
+                            Text(
+                                if (show) "Cancelar" else if (a.active) "Desactivar" else "Activar"
+                            )
+                        }
+                        if (show) {
+                            field("Contraseña del administrador", confirm, secret = true) {
+                                confirm = it
+                            }
+                            action("Confirmar", !busy && !cloud.working) {
+                                task { team.change(confirm, a.name, op = "toggle") }
+                            }
                         }
                     } else if (a.name != me)
                         OutlinedButton({ task { d.toggle(me, a.name) } }) {
@@ -585,6 +666,9 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                     selected = null
                     detail = "Producto"
                 }
+                FilledTonalButton({ detail = "Recepción de mercadería" }, Modifier.fillMaxWidth()) {
+                    Text("Recepción de mercadería")
+                }
                 OutlinedButton({ detail = "Proveedores" }, Modifier.fillMaxWidth()) {
                     Text("Facturas y proveedores")
                 }
@@ -598,6 +682,20 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
             choices(filters, filters[if (archived) 2 else if (onlyLow) 1 else 0]) {
                 archived = it == "Archivados"
                 onlyLow = it.startsWith("Stock")
+            }
+        }
+        if (scans.size > 1) {
+            note("Últimas lecturas")
+            choices(scans, scanned) {
+                query = it
+                scanned = it
+                onlyLow = false
+                archived =
+                    admin &&
+                        !box &&
+                        products.any { p ->
+                            p.archived && (p.code.equals(it, true) || p.sku.equals(it, true))
+                        }
             }
         }
         field("Nombre, SKU o código de barras", query) {
@@ -698,7 +796,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                     OutlinedButton({
                         task {
                             d.save(me, p.copy(archived = !archived))
-                            cart.remove(p.id)
+                            removeItem(p.id)
                         }
                     }) {
                         Text(if (archived) "Restaurar" else "Archivar")
@@ -851,7 +949,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                         "El saldo cambió. Revisa las existencias"
                     }
                     d.adjust(me, p.id, type, amount.toIntOrNull() ?: -1, reason)
-                    cart.remove(p.id)
+                    removeItem(p.id)
                     detail = ""
                 }
             }
@@ -862,18 +960,26 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         get() = products.filter { cart.containsKey(it.id) }
 
     val total
-        get() = items.sumOf { it.price * (cart[it.id] ?: 0) }
+        get() = items.sumOf { lineTotal(it) }
 
     @Composable
     fun basket() {
-        title("Carrito · ${cart.values.sum()} uds.")
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            title("Carrito · ${cart.values.sum()} uds.")
+            TextButton({ detail = "Descuentos" }) { Text("Descuentos") }
+        }
         if (cart.isEmpty()) note("Selecciona un producto para empezar.")
         items.forEach { p ->
             val n = cart[p.id] ?: 0
             panel {
                 Text(p.name, fontWeight = FontWeight.Bold)
+                discounts[p.id]?.let { note("Descuento · ${percent(it)}") }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ if (n <= 1) cart.remove(p.id) else cart[p.id] = n - 1 }) {
+                    IconButton({ if (n <= 1) removeItem(p.id) else cart[p.id] = n - 1 }) {
                         Text("−", fontSize = 24.sp)
                     }
                     Text("$n")
@@ -881,11 +987,11 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                         Text("+", fontSize = 22.sp)
                     }
                     Spacer(Modifier.weight(1f))
-                    Text(money(n * p.price))
+                    Text(money(lineTotal(p)))
                 }
             }
         }
-        if (cart.isNotEmpty()) TextButton({ cart.clear() }) { Text("Vaciar carrito") }
+        if (cart.isNotEmpty()) TextButton({ clearBasket() }) { Text("Vaciar carrito") }
     }
 
     fun beginPayment() {
@@ -905,13 +1011,23 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val shape = RoundedCornerShape(15.dp)
                 FilledTonalButton(
-                    { detail = "Cotización" }, Modifier.weight(1f).heightIn(min = 54.dp),
-                    enabled = enabled, shape = shape, contentPadding = PaddingValues(8.dp),
-                ) { Text("Cotizar", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                    { detail = "Cotización" },
+                    Modifier.weight(1f).heightIn(min = 54.dp),
+                    enabled = enabled,
+                    shape = shape,
+                    contentPadding = PaddingValues(8.dp),
+                ) {
+                    Text("Cotizar", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                }
                 Button(
-                    { beginPayment() }, Modifier.weight(1f).heightIn(min = 54.dp),
-                    enabled = enabled, shape = shape, contentPadding = PaddingValues(8.dp),
-                ) { Text("Cobrar", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                    { beginPayment() },
+                    Modifier.weight(1f).heightIn(min = 54.dp),
+                    enabled = enabled,
+                    shape = shape,
+                    contentPadding = PaddingValues(8.dp),
+                ) {
+                    Text("Cobrar", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
@@ -947,6 +1063,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
             action("Volver a Caja") { back() }
             return
         }
+        var customer by remember { mutableStateOf("") }
         val base = total
         val dollars = currency == "USD"
         val due = if (dollars && rate > 0) usd(base, rate) else if (dollars) 0 else base
@@ -957,7 +1074,9 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
             if (dollars && rate > 0)
                 note("US$ 1 = C$ ${rateText(rate)} · Lista ${money(base)}", mint)
             items.forEach {
-                Text("${cart[it.id]} × ${it.name} · ${money(it.price*(cart[it.id]?:0))}")
+                Text(
+                    "${cart[it.id]} × ${it.name} · ${money(lineTotal(it))}${discounts[it.id]?.let {bp->" (−"+percent(bp)+")"}.orEmpty()}"
+                )
             }
         }
         choices(
@@ -982,6 +1101,16 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                 "Se registrarán ${money(nio(due,rate))} en el total diario, tras redondear a centavos de dólar."
             )
         }
+        field("Nombre de la clienta o cliente (opcional)", customer) { customer = it }
+        if (admin && customer.isNotBlank()) {
+            val names =
+                sales
+                    .map { it.client }
+                    .distinctBy(::canonical)
+                    .filter { it.contains(customer.trim(), true) && it != customer }
+                    .take(4)
+            if (names.isNotEmpty()) choices(names, "") { customer = it }
+        }
         choices(methods, method) { method = it }
         val paid = cents(cash)
         if (method == methods.first()) {
@@ -996,14 +1125,17 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         } else note("Verifica el pago externamente. Aquí solo se registra el método.")
         action("Confirmar venta", !busy && due > 0 && (method != methods.first() || paid >= due)) {
             val snapshot = cart.toMap()
+            val cuts = discounts.toMap()
+            val name = customer.trim()
             val key = token
             val mode = method
             val code = currency
             val exchange = rate
             task {
-                ticket = d.charge(me, key, snapshot, mode, paid, base, code, exchange)
+                ticket = d.charge(me, key, snapshot, mode, paid, base, code, exchange, cuts, name)
+                returnTo = ""
                 detail = "Comprobante"
-                cart.clear()
+                clearBasket()
                 query = ""
                 scanned = ""
             }
@@ -1014,24 +1146,26 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
     fun receipt() {
         val s = ticket!!
         panel {
-            val style=remember { invoiceStyle(host) }
+            val style = remember { invoiceStyle(host) }
             invoiceHeader(style)
-            title("Comprobante #${s.id}")
+            title(s.caption())
+            if (s.client.isNotBlank()) Text("Cliente · " + s.client)
             note("${date(s.date)} · ${s.actor}")
             HorizontalDivider()
             note("Cant. × Producto · Precio unitario e importe")
-            Text(s.detail)
+            Text(s.cleanDetail().replace("\n", "\n\n"))
             HorizontalDivider()
             title(money(s.total, s.currency))
             if (s.currency == "USD") note("${money(s.totalNio)} · US$ 1 = C$ ${rateText(s.rate)}")
             Text(s.method)
-            if (s.method == methods.first())
+            if (!s.returned() && s.method == methods.first())
                 note(
                     "Recibido ${money(s.received,s.currency)} · Cambio ${money(s.received-s.total,s.currency)}"
                 )
         }
-        action(if (tab == "Caja") "Nueva venta" else "Volver al historial") { detail = "" }
+        action(if (tab == "Caja") "Nueva venta" else "Volver al historial") { back() }
         PrintReceipt(s)
+        if (admin && tab == "Ventas" && !s.returned()) refundPanel(s)
     }
 
     @Composable
@@ -1051,9 +1185,15 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         val nioSales = today.filter { it.currency == "NIO" }
         val usdSales = today.filter { it.currency == "USD" }
         panel(true) {
-            note("TOTAL DEL DÍA · ${today.size} VENTAS", mint)
+            note("TOTAL DEL DÍA · ${today.count { !it.returned() }} VENTAS", mint)
             Text(money(today.sumOf { it.totalNio }), fontSize = 28.sp, fontWeight = FontWeight.Bold)
             HorizontalDivider(color = mint.copy(alpha = .35f))
+            if (today.any { it.returned() })
+                note(
+                    "Devoluciones ya restadas · " +
+                        money(-today.filter { it.returned() }.sumOf { it.totalNio }),
+                    mint,
+                )
             Text("Córdobas   ${money(nioSales.sumOf{it.total})}")
             Text("Dólares   ${money(usdSales.sumOf{it.total},"USD")}")
             note("Equivalen a ${money(usdSales.sumOf{it.totalNio})} incluidos en el total.", mint)
@@ -1067,38 +1207,45 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                 )
             }
         }
-        if(cloud.connected) OutlinedButton({detail="Todas las cajas"},Modifier.fillMaxWidth()){Text("Todas las cajas")}
+        panel {
+            title("Consultas")
+            listOf(
+                    "Facturas" to "Facturas, reimpresión y devoluciones",
+                    "Clientes" to "Registro de clientes",
+                    "Ganancias" to "Ganancias por fecha y producto",
+                    "Historial de cortes" to "Historial de cortes de caja",
+                )
+                .forEach { (route, label) ->
+                    FilledTonalButton(
+                        {
+                            historySearch = ""
+                            detail = route
+                        },
+                        Modifier.fillMaxWidth(),
+                    ) {
+                        Text(label)
+                    }
+                }
+        }
+        if (cloud.connected)
+            OutlinedButton({ detail = "Todas las cajas" }, Modifier.fillMaxWidth()) {
+                Text("Todas las cajas")
+            }
         val saved = closures.find { it.day == day.toString() }
         panel {
             val spent = saved?.spent ?: dailyExpenses().sumOf { it.amount }
-            title("Efectivo esperado · "+money(cashDue(today,spent)))
-            OutlinedButton({detail="Salidas de dinero"},Modifier.fillMaxWidth()) {
-                Text("Salidas de dinero · "+money(spent))
+            title("Efectivo esperado · " + money(cashDue(today, spent)))
+            OutlinedButton({ detail = "Salidas de dinero" }, Modifier.fillMaxWidth()) {
+                Text("Salidas de dinero · " + money(spent))
             }
         }
         saved?.let { note("Día cerrado · " + it.balance()) }
         action(if (saved == null) "Cerrar el día" else "Ver cierre del día") {
+            returnTo = ""
             detail = "Cierre de caja"
         }
-        title("Historial de ventas")
-        var filter by remember { mutableStateOf("Todas") }
-        choices(listOf("Todas", "C$", "US$"), filter) { filter = it }
-        val visible =
-            sales.filter { filter == "Todas" || (filter == "US$") == (it.currency == "USD") }
-        var page by remember(filter, visible.size) { mutableIntStateOf(0) }
-        if (visible.size > 20) paging(visible.size, page) { page = it }
-        visible.drop(20 * page).take(20).forEach { s ->
-            panel {
-                note("${date(s.date)} · ${s.actor}")
-                Text("#${s.id} · ${s.method} · ${money(s.total,s.currency)}")
-                if (s.currency == "USD") note("Equivalente · ${money(s.totalNio)}")
-                TextButton({
-                    ticket = s
-                    detail = "Comprobante"
-                }) {
-                    Text("Ver comprobante")
-                }
-            }
-        }
+        title("Movimientos del día")
+        if (today.isEmpty()) note("Sin movimientos en esta fecha.")
+        showBills(today, "")
     }
 }
