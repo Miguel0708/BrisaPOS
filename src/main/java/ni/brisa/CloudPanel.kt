@@ -10,6 +10,15 @@ import kotlinx.coroutines.channels.Channel
 /** Automatic exchange runs only while a session is open and the app is visible. */
 class CloudSession(private val ui: Screen) {
     private val vault by lazy { CloudVault(ui.host.applicationContext) }
+    var paused by mutableStateOf(vault.paused)
+        private set
+    var offline by mutableStateOf(vault.offline)
+        private set
+    var configured by mutableStateOf(vault.configured)
+        private set
+    var controlError by mutableStateOf("")
+        private set
+    private var generation = 0
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var client by mutableStateOf<Drive?>(null)
     var working by mutableStateOf(false)
@@ -26,7 +35,7 @@ class CloudSession(private val ui: Screen) {
         private set
 
     fun toggleAutomatic() {
-        if (!ui.admin || working || ui.busy) return
+        if (!ui.admin || working || ui.busy || paused || offline) return
         automatic = !automatic
         settings.edit().putBoolean("auto", automatic).apply()
         if (automatic) request()
@@ -35,7 +44,7 @@ class CloudSession(private val ui: Screen) {
     fun transfer(download: Boolean) {
         val service = client ?: return
         val user = ui.user ?: return
-        if (!ui.admin || working || ui.busy) return
+        if (!ui.admin || working || ui.busy || paused || offline) return
         working = true
         ui.busy = true
         checkResult = ""
@@ -75,7 +84,7 @@ class CloudSession(private val ui: Screen) {
 
     fun inspect() {
         val service = client ?: return
-        if (!ui.admin || working || ui.busy) return
+        if (!ui.admin || working || ui.busy || paused || offline) return
         val actor = ui.me
         working = true
         checkResult = "Comprobando lectura…"
@@ -107,6 +116,8 @@ class CloudSession(private val ui: Screen) {
     val badge
         get() =
             when {
+                paused -> "Pausada"
+                offline -> "Solo local"
                 working -> "Sincronizando"
                 problem.isNotEmpty() -> "Revisar nube"
                 !connected -> "Local"
@@ -136,11 +147,12 @@ class CloudSession(private val ui: Screen) {
     }
 
     suspend fun follow() {
-        if (client == null && !working) {
+        if (client == null && !working && !paused && !offline) {
+            val start = generation
             try {
                 val loaded =
                     withContext(Dispatchers.IO) { vault.load()?.let { Drive(it, ui.host) } }
-                if (!working && client == null) client = loaded
+                if (start == generation && !working && client == null) { client = loaded; configured = loaded != null }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -150,7 +162,7 @@ class CloudSession(private val ui: Screen) {
         while (currentCoroutineContext().isActive) {
             val service = client
             val user = ui.user ?: return
-            if (service != null && !working && !ui.busy && (automatic || ui.team.linked)) {
+            if (service != null && !paused && !offline && !working && !ui.busy && (automatic || ui.team.linked)) {
                 working = true
                 try {
                     val before = ui.products
@@ -197,42 +209,79 @@ class CloudSession(private val ui: Screen) {
         if (!ui.busy && ui.user != null) ui.products = updated
     }
 
-    fun setup(config: CloudConfig?, mode: SyncMode) {
+    internal fun control(
+        op: CloudAction, password: String, config: CloudConfig? = null,
+        mode: SyncMode = SyncMode.JOIN, success: () -> Unit,
+    ) {
+        val actor = ui.user ?: return
         if (!ui.admin || working || ui.busy) return
-        val actor = ui.me
+        if (offline && op != CloudAction.UNLOCK) return
         working = true
         ui.busy = true
+        generation++
+        controlError = ""
         ui.scope.launch {
             try {
-                val next =
-                    withContext(Dispatchers.IO) {
-                        ui.d.permit(actor)
-                        if (config == null) {
-                            vault.clear()
+                val next = withContext(Dispatchers.IO) {
+                    verifyAdmin(ui.d, actor, password)
+                    when (op) {
+                        CloudAction.PAUSE -> {
+                            vault.pause(true)
                             null
-                        } else {
-                            val service = Drive(config, ui.host)
-                            InventorySync(ui.db, service).run(actor, mode)
-                            vault.save(config)
-                            if (mode == SyncMode.CREATE) request()
+                        }
+                        CloudAction.RESUME -> {
+                            val current = Drive(requireNotNull(vault.load()) { "Faltan credenciales." }, ui.host)
+                            vault.pause(false)
+                            current
+                        }
+                        CloudAction.DISCONNECT, CloudAction.LOCAL, CloudAction.UNLOCK -> {
+                            vault.clear(op == CloudAction.LOCAL)
+                            null
+                        }
+                        CloudAction.CHANGE -> {
+                            val target = requireNotNull(config)
+                            val service = Drive(target, ui.host)
+                            vault.save(target, detachTeam = true) {
+                                prepareDestination(ui.db, service, actor.name, mode)
+                            }
                             service
                         }
                     }
+                }
+                paused = vault.paused
+                offline = vault.offline
+                configured = vault.configured
                 client = next
-                done()
-                if (next == null) time = ""
-                ui.msg(if (next != null) "Inventario conectado" else "Datos de conexión eliminados")
+                if (op != CloudAction.PAUSE && op != CloudAction.RESUME) {
+                    peers = emptyList()
+                    pending = false
+                }
+                checkResult = ""
+                problem = ""
+                time = ""
+                success()
+                ui.msg(op.result)
+                if (next != null) {
+                    updateCatalog()
+                    request()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                failure(e)
+                controlError = if (e is IllegalArgumentException) e.message ?: "Revisa los datos."
+                    else "Operación sin confirmar. Comprueba la conexión y la hoja antes de repetir."
             } finally {
-                working = false
                 ui.busy = false
-                updateCatalog()
+                working = false
             }
         }
     }
+
+    fun setup(config: CloudConfig, mode: SyncMode, password: String) {
+        if (!ui.admin || configured || paused || offline || ui.team.linked) return
+        control(CloudAction.CHANGE, password, config, mode) {}
+    }
+
 }
 
 @Composable
@@ -243,7 +292,7 @@ fun Screen.CloudPanel() {
         note(cloud.badge, mint)
         if (cloud.problem.isNotEmpty())
             note(cloud.problem, androidx.compose.ui.graphics.Color(0xffffcf91))
-        if (cloud.connected) {
+        if (cloud.connected && !cloud.paused) {
             note(
                 if (cloud.automatic)
                     "Sincronización automática al abrir, guardar y cada 15 segundos con la sesión visible."
@@ -260,6 +309,8 @@ fun Screen.CloudPanel() {
             }
         }
     }
+    cloudControls()
+    if (cloud.offline || cloud.paused) return
     if (cloud.connected) {
         panel {
             title("Transferir con Google Drive")
@@ -282,11 +333,12 @@ fun Screen.CloudPanel() {
         folderPanel()
         teamPanel()
     }
-    if (!cloud.connected) {
+    if (!cloud.connected && !cloud.configured && !team.linked) {
         var folder by remember { mutableStateOf("") }
 
         var password by remember { mutableStateOf("") }
 
+        var adminPassword by remember { mutableStateOf("") }
         var create by remember { mutableStateOf(products.isNotEmpty()) }
 
         panel {
@@ -307,38 +359,22 @@ fun Screen.CloudPanel() {
             )
             field("Clave de conexión de Brisa", password, secret = true) { password = it }
             note("Copia la clave que generó prepararBrisa. No uses tu contraseña de Google.")
+            field("Tu contraseña de administrador", adminPassword, secret = true) { adminPassword = it }
+            if (cloud.controlError.isNotBlank()) note(cloud.controlError, amber)
             action(if (create) "Crear en Drive" else "Unirme a Drive", !cloud.working && !busy) {
                 cloud.setup(
                     CloudConfig(folder.trim(), "drive", password.trim(), "drive-bridge"),
                     if (create) SyncMode.CREATE else SyncMode.JOIN,
+                    adminPassword,
                 )
             }
         }
-    } else
+    } else if (cloud.connected)
         panel {
             title("Conexión")
             note("Comprueba el inventario de la nube. Se procesarán los cambios de la hoja.")
             OutlinedButton({ cloud.inspect() }, enabled = !cloud.working && !busy) {
                 Text("Comprobar conexión")
-            }
-            if (!team.linked) {
-                note(
-                    "Para cambiar las credenciales, desconecta este teléfono y usa Unirme con el mismo inventario."
-                )
-                var confirming by remember { mutableStateOf(false) }
-                if (confirming) {
-                    note(
-                        "Los datos locales y el archivo de la nube se conservarán. Sincroniza antes para compartir ventas pendientes.",
-                        amber,
-                    )
-                    TextButton({ confirming = false }) { Text("Cancelar") }
-                }
-                OutlinedButton(
-                    { if (confirming) cloud.setup(null, SyncMode.JOIN) else confirming = true },
-                    enabled = !cloud.working && !busy,
-                ) {
-                    Text(if (confirming) "Confirmar desconexión" else "Desconectar este teléfono")
-                }
             }
         }
     panel {

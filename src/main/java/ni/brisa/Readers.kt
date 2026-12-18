@@ -100,7 +100,7 @@ internal fun ReaderPanel(host: Main, prefs: SharedPreferences, readers: List<Rea
         when (choice.mode) {
             ReaderMode.AUTO ->
                 note("Usa todos los teclados externos. Pulsa Elegir para marcar solo tus lectores.")
-            ReaderMode.OFF -> note("La lectura está apagada. Tu selección se conserva.")
+            ReaderMode.OFF -> note("Lectores USB apagados. Se conserva tu selección.")
             ReaderMode.SELECTED -> note("Marca uno o varios lectores. Se guardan en este teléfono.")
         }
         if (readers.isEmpty())
@@ -144,7 +144,7 @@ internal fun ReaderPanel(host: Main, prefs: SharedPreferences, readers: List<Rea
             if (active.isEmpty() && readers.isNotEmpty())
                 note("Marca al menos un lector para escanear.", amber)
         } else readers.forEach { Text(it.label) }
-        if (choice.mode != ReaderMode.OFF) {
+        if (choice.mode != ReaderMode.OFF || host.terminalConfig().mode != "Apagado") {
             choices(
                 listOf("Buscar", "Agregar en Caja"),
                 if (autoAdd) "Agregar en Caja" else "Buscar",

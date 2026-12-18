@@ -58,6 +58,15 @@ class VersionFourTest {
             val ticket=EscPos.ticket(Sale("tok","Ana","Efectivo",9000,10000,"2 × Café [C01] · C$ 45.00 c/u = C$ 90.00"),w,style).decodeToString()
             for(v in listOf("La Palma","8888","Calle 1","2 x Cafe","45.00","90.00","Gracias")) check(v in ticket)
         }
+        val adjusted = style.copy(topMm=2, gapMm=3, alignment=2, subtitle="RUC Uno", spacing=2)
+        adjusted.save(context)
+        check(invoiceStyle(context)==adjusted)
+        val printed = adjusted.logo(32)!!
+        check(printed.width == 384 && printed.height == style.logo(32)!!.height + 40)
+        check(printed.getPixel(383,15)==Color.WHITE && printed.getPixel(383,16)==Color.BLACK)
+        check(printed.getPixel(0,16)==Color.WHITE)
+        check(adjusted.copy(showLogo=false).raster(32).isEmpty())
+        check("RUC Uno" in EscPos.ticket(null,32,adjusted).decodeToString())
         val padded=Bitmap.createBitmap(192,192,Bitmap.Config.ARGB_8888)
         padded.eraseColor(Color.WHITE)
         for(y in 64..127) for(x in 0..191) padded.setPixel(x,y,Color.BLACK)

@@ -1,5 +1,12 @@
 # Historial de versiones
 
+## 4.3.2 · Código de versión 14
+
+- Detección del modelo H10, prueba del lector integrado, teclado y mensajes configurables.
+- Edición del diseño de factura para todos los usuarios activos. Posición, visibilidad y márgenes del logo, separación de artículos y subtítulo.
+- Controles con contraseña para pausar, reanudar, desconectar, trabajar sin nube o cambiar de hoja. Los botones siguen disponibles con cuentas compartidas.
+- La actualización conserva el esquema de Room, los usuarios y el script de Drive.
+
 ## 4.3.1 · Código de versión 13
 
 - Detección del servicio interno SUNMI, prueba de impresión y comprobantes en formato de 58 mm.

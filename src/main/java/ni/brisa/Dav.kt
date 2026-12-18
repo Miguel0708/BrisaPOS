@@ -463,9 +463,9 @@ class CloudVault(context: Context) {
         )
     }
 
-    fun save(config: CloudConfig) {
+    fun save(config: CloudConfig, detachTeam: Boolean = false, validate: () -> Unit = {}) {
         validateDrive(config)
-        guarded {
+        val saved = guarded {
             val key = keyStore().getKey(alias, null) as? SecretKey ?: createKey()
             val plain =
                 JSONObject()
@@ -480,15 +480,36 @@ class CloudVault(context: Context) {
             cipher.updateAAD(alias.toByteArray())
             val iv = cipher.iv
             require(iv.size == IV_BYTES)
-            val saved = Base64.getEncoder().encodeToString(iv + cipher.doFinal(plain))
-            check(prefs.edit().putString("sealed", saved).commit())
+            Base64.getEncoder().encodeToString(iv + cipher.doFinal(plain))
+        }
+        validate()
+        guarded {
+            val edit = prefs.edit().putString("sealed", saved)
+                .remove("paused").remove("offline")
+            if (detachTeam) edit.putBoolean("localAccounts", true)
+            check(edit.commit())
         }
     }
 
-    fun clear() {
-        guarded {
-            check(prefs.edit().remove("sealed").commit())
-            keyStore().deleteEntry(alias)
-        }
+    val configured get() = prefs.contains("sealed")
+    val paused get() = prefs.getBoolean("paused", false)
+    val offline get() = prefs.getBoolean("offline", false)
+    val localAccounts get() = prefs.getBoolean("localAccounts", false)
+
+    fun useDirectory() {
+        check(prefs.edit().remove("localAccounts").commit())
+    }
+
+    fun pause(value: Boolean) {
+        require(configured) { "Vincula primero esta caja." }
+        check(prefs.edit().putBoolean("paused", value).commit())
+    }
+
+    // A single durable edit disables both remote credentials and the legacy directory.
+    // The Room accounts remain available with their existing salts, hashes and roles.
+    fun clear(onlyLocal: Boolean = false) {
+        check(prefs.edit().remove("sealed").remove("paused")
+            .putBoolean("offline", onlyLocal).putBoolean("localAccounts", true).commit())
+        runCatching { keyStore().deleteEntry(alias) }
     }
 }

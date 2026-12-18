@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -27,9 +28,15 @@ data class InvoiceStyle(
     val width: Int = 50,
     val cutoff: Int = 160,
     val feed: Int = 1,
+    val topMm: Int = 0,
+    val gapMm: Int = 0,
+    val alignment: Int = 1,
+    val spacing: Int = 1,
+    val showLogo: Boolean = true,
+    val subtitle: String = "",
 ) {
     fun logo(columns: Int): Bitmap? {
-        if (image.isEmpty()) return null
+        if (!showLogo || image.isEmpty()) return null
         val bytes = Base64.getDecoder().decode(image)
         val src = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
         val w =
@@ -48,7 +55,17 @@ data class InvoiceStyle(
         if (first < 0) return null
         val top = first / w
         val bottom = pixels.indexOfLast { it != -1 } / w
-        return Bitmap.createBitmap(pixels, top * w, w, w, bottom - top + 1, Bitmap.Config.ARGB_8888)
+        val inkHeight = bottom - top + 1
+        val pad = topMm.coerceIn(0, 12) * 8
+        val outputHeight = inkHeight + pad + gapMm.coerceIn(0, 8) * 8
+        val outputWidth = if (alignment == 1) w else columns * 12
+        val x = if (alignment == 2) outputWidth - w else 0
+        val result = IntArray(outputWidth * outputHeight) { -1 }
+        repeat(inkHeight) { y ->
+            val start = (top + y) * w
+            pixels.copyInto(result, (pad + y) * outputWidth + x, start, start + w)
+        }
+        return Bitmap.createBitmap(result, outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
     }
 
     fun raster(columns: Int): ByteArray {
@@ -87,6 +104,12 @@ data class InvoiceStyle(
                 .putInt("feed", feed)
                 .putInt("width", width)
                 .putInt("cut", cutoff)
+                .putInt("topMm", topMm)
+                .putInt("gapMm", gapMm)
+                .putInt("alignment", alignment)
+                .putInt("spacing", spacing)
+                .putBoolean("showLogo", showLogo)
+                .putString("subtitle", subtitle)
                 .commit()
         )
     }
@@ -103,6 +126,12 @@ fun invoiceStyle(c: Context) =
             getInt("width", 50),
             getInt("cut", 160),
             getInt("feed", 1),
+            getInt("topMm", 0).coerceIn(0,12),
+            getInt("gapMm", 0).coerceIn(0,8),
+            getInt("alignment", 1).coerceIn(0,2),
+            getInt("spacing", 1).coerceIn(0,2),
+            getBoolean("showLogo", true),
+            getString("subtitle", "")!!,
         )
     }
 
@@ -134,7 +163,7 @@ internal fun importLogo(c: Context, u: Uri): String {
 
 @Composable
 fun invoiceHeader(s: InvoiceStyle, cols: Int = 32) {
-    val b = remember(s.image, s.width, s.cutoff, cols) { s.logo(cols) }
+    val b = remember(s.image, s.width, s.cutoff, s.topMm, s.gapMm, s.alignment, s.showLogo, cols) { s.logo(cols) }
     if (b != null)
         Box(Modifier.fillMaxWidth(), contentAlignment = androidx.compose.ui.Alignment.Center) {
             Image(
@@ -150,6 +179,7 @@ fun invoiceHeader(s: InvoiceStyle, cols: Int = 32) {
         textAlign = TextAlign.Center,
         style = MaterialTheme.typography.titleLarge,
     )
+    if (s.subtitle.isNotBlank()) Text(s.subtitle, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     if (s.address.isNotBlank())
         Text(s.address, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     if (s.phone.isNotBlank())
@@ -168,7 +198,7 @@ fun Screen.invoicePanel() {
                     reading = true
                     try {
                         val img = withContext(Dispatchers.IO) { importLogo(host, uri) }
-                        s = s.copy(image = img)
+                        s = s.copy(image = img, showLogo = true)
                     } catch (_: Exception) {
                         msg("Elige una imagen PNG o JPG válida.")
                     } finally {
@@ -189,22 +219,45 @@ fun Screen.invoicePanel() {
     }
     if (s.image.isNotEmpty())
         panel {
+            val alignments = listOf("Izquierda", "Centro", "Derecha")
+            choices(listOf("Mostrar logo", "Ocultar logo"), if (s.showLogo) "Mostrar logo" else "Ocultar logo") {
+                s = s.copy(showLogo = it == "Mostrar logo")
+            }
+            if (s.showLogo) {
+            note("Alineación del logo")
+            choices(alignments, alignments[s.alignment]) { s = s.copy(alignment = alignments.indexOf(it)) }
+            note("Margen superior · ${s.topMm} mm")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ s = s.copy(topMm = s.topMm - 1) }, enabled = s.topMm > 0) { Text("Subir logo") }
+                OutlinedButton({ s = s.copy(topMm = s.topMm + 1) }, enabled = s.topMm < 12) { Text("Bajar logo") }
+            }
+            note("0 mm es la posición más alta. La impresora puede dejar un margen físico.")
+            note("Espacio bajo el logo · ${s.gapMm} mm")
+            Slider(s.gapMm.toFloat(), { s = s.copy(gapMm = Math.round(it)) }, steps = 7, valueRange = 0f..8f)
             note("Ancho del logo · ${s.width} % del papel")
             Slider(s.width.toFloat(), { s = s.copy(width = it.toInt()) }, valueRange = 20f..100f)
             note("Intensidad del negro")
             Slider(s.cutoff.toFloat(), { s = s.copy(cutoff = it.toInt()) }, valueRange = 25f..245f)
+            }
             TextButton({ s = s.copy(image = "") }) { Text("Quitar logo") }
         }
-    val cols = remember { host.getSharedPreferences("usb_devices", 0).getInt("columns", 32) }
+    val widths = listOf("58 mm", "80 mm")
+    val prefs = host.getSharedPreferences("usb_devices", 0)
+    var cols by remember { mutableIntStateOf(if (prefs.getString(OUTPUT_KEY, USB_PRINT) == USB_PRINT) prefs.getInt("columns", 32) else 32) }
+    panel {
+        note("Separación de productos")
+        val styles = listOf("Compacta", "Normal", "Amplia")
+        choices(styles, styles[s.spacing]) { s = s.copy(spacing = styles.indexOf(it)) }
+        note("Ancho de la vista previa")
+        choices(widths, if (cols == 32) widths[0] else widths[1]) { cols = if (it == widths[0]) 32 else 48 }
+    }
     note("VISTA PREVIA   /   $cols COLUMNAS")
     panel {
         invoiceHeader(s, cols)
         HorizontalDivider()
         Text("Comprobante #001 · Ejemplo")
-        Text(
-            "Cant. x Producto\n      Precio unitario / Importe\n2 x Café molido\n    C$ 45.00 c/u = C$ 90.00",
-            fontFamily = FontFamily.Monospace,
-        )
+        Text("2 x Café molido\nC$ 35.00 c/u   C$ 70.00" + "\n".repeat(s.spacing + 1) +
+            "1 x Leche\nC$ 20.00 c/u   C$ 20.00", fontFamily = FontFamily.Monospace)
         HorizontalDivider()
         title("TOTAL   C$ 90.00")
         Text(s.thanks, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
@@ -221,17 +274,19 @@ fun Screen.invoicePanel() {
             "Si falta texto al cortar, aumenta el avance. El margen físico depende de tu impresora."
         )
         field("Nombre del negocio", s.name) { s = s.copy(name = it) }
+        field("Subtítulo o RUC", s.subtitle) { s = s.copy(subtitle = it) }
         field("Teléfono", s.phone) { s = s.copy(phone = it) }
         field("Dirección del local", s.address) { s = s.copy(address = it) }
         field("Mensaje al pie", s.thanks) { s = s.copy(thanks = it) }
         action("Guardar factura", !busy && !reading && s.name.isNotBlank()) {
             val saved = s
             task {
-                d.permit(me)
+                d.permit(me, admin = false)
                 saved.save(host)
-                detail = ""
+                back()
             }
         }
+        note("El diseño se guarda en esta caja para todos los usuarios. No cambia las ventas registradas.")
         note("En Impresoras y USB elige la impresora e imprime una prueba.")
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
@@ -143,16 +144,22 @@ class Main : ComponentActivity() {
             field = value
         }
 
+    internal var terminalProbe: ((String) -> Unit)? = null
+        set(value) {
+            hid.reset()
+            field = value
+        }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val handler = onScan
         val probe = readerProbe
-        if (handler == null && probe == null) hid.reset()
-        else if (
-            hid.handle(event) { id, code ->
-                if (probe != null) probe(id, code) else handler?.invoke(code)
-            }
-        )
-            return true
+        val internal = terminalProbe
+        if (handler == null && probe == null && internal == null) hid.reset()
+        else if (hid.handle(event, allowInternal = internal != null || handler != null) { id, code ->
+                if (internal != null && id == TERMINAL_ID) internal(code)
+                else if (probe != null) probe(id, code)
+                else handler?.invoke(code)
+            }) return true
         return super.dispatchKeyEvent(event)
     }
 
@@ -329,6 +336,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
 
     fun back() {
         when {
+            detail == "Editar factura" -> detail = "Comprobante"
             detail == "Comprobante" || detail == "Cierre de caja" -> {
                 detail = returnTo
                 returnTo = ""
@@ -349,6 +357,10 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                 detail.isEmpty() &&
                 (tab == "Caja" || tab == "Inventario") &&
                 !busy
+        val posConfig = remember(detail, tab) { host.terminalConfig() }
+        host.terminalListener(posConfig, canScan || (admin && detail == "Producto" && !busy)) {
+            if (!busy) scanHandler?.invoke(it)
+        }
         DisposableEffect(canScan) {
             val search: (String) -> Unit = ::searchScan
             if (canScan) scanHandler = search
@@ -431,7 +443,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                             admin && detail == "Importar Excel" -> stack { ExcelImport() }
                             admin && detail == "Cierre de caja" -> stack { closingPanel() }
                             admin && detail == "Todas las cajas" -> stack { combinedReport() }
-                            admin && detail == "Factura" -> stack { invoicePanel() }
+                            detail == "Factura" || detail == "Editar factura" -> stack { invoicePanel() }
                             admin && detail == "Nube" -> stack { CloudPanel() }
                             admin && detail == "Tipo de cambio" -> stack { exchangePanel() }
                             detail == "Impresoras y USB" -> stack { UsbSettings() }
@@ -468,7 +480,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         var confirm by remember { mutableStateOf("") }
         if (first) {
             panel(true) {
-                note("BRISA POS   /   4.3.1", mint)
+                note("BRISA POS   /   4.3.2", mint)
                 title("Bienvenido a Brisa")
                 FilledTonalButton({ join = !join }, enabled = !busy) {
                     Text(if (join) "Crear negocio nuevo" else "Conectarse a un negocio existente")
@@ -570,12 +582,12 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                     else "Configura el cobro en dólares",
                 )
                 HorizontalDivider()
-                option("Factura", "Logo, teléfono, dirección y mensaje")
-                HorizontalDivider()
                 option("Nube", "Google Drive · " + cloud.badge)
                 HorizontalDivider()
             }
-            option("Impresoras y USB", "Interna de 58 mm, USB y lectores de códigos")
+            option("Factura", "Logo, posición, texto y espacio entre productos")
+            HorizontalDivider()
+            option("Impresoras y USB", "Impresora, lector H10 y escáneres USB")
         }
         if (admin) {
             title(if (team.linked) "Usuarios del negocio" else "Usuarios locales")
@@ -713,7 +725,22 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                         }
             }
         }
-        field("Nombre, SKU o código de barras", query) {
+        val terminal = remember { host.terminalConfig() }
+        if (terminal.mode == "Teclado") {
+            OutlinedTextField(query, { text ->
+                if (text.endsWith('\n') || text.endsWith('\r') || text.endsWith('\t')) {
+                    if (!busy) barcode(text)?.let { searchScan(it) }
+                } else if (text.length <= 120) {
+                    query = text
+                    scanned = ""
+                }
+            }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("Nombre, SKU o código de barras") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    if (!busy) barcode(query)?.let { searchScan(it) }
+                }))
+        } else field("Nombre, SKU o código de barras", query) {
             query = it
             scanned = ""
         }
@@ -1168,7 +1195,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
             note("${date(s.date)} · ${s.actor}")
             HorizontalDivider()
             note("Cant. × Producto · Precio unitario e importe")
-            Text(s.cleanDetail().replace("\n", "\n\n"))
+            Text(s.cleanDetail().replace("\n", "\n".repeat(style.spacing + 1)))
             HorizontalDivider()
             title(money(s.total, s.currency))
             if (s.currency == "USD") note("${money(s.totalNio)} · US$ 1 = C$ ${rateText(s.rate)}")
@@ -1180,6 +1207,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         }
         action(if (tab == "Caja") "Nueva venta" else "Volver al historial") { back() }
         PrintReceipt(s)
+        TextButton({ detail = "Editar factura" }, enabled = !busy) { Text("Editar diseño de factura") }
         if (admin && tab == "Ventas" && !s.returned()) refundPanel(s)
     }
 

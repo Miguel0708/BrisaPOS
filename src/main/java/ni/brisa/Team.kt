@@ -50,22 +50,27 @@ internal fun Drive.team()=Directory.decode(call(JSONObject().put("op","team")),c
 
 class Team(private val ui:Screen) {
     private val prefs=ui.host.getSharedPreferences("team40",Context.MODE_PRIVATE)
-    val linked get()=prefs.contains("hub")
+    private val vault = CloudVault(ui.host)
+    val linked get()=prefs.contains("hub") && !vault.localAccounts
+    private fun online() {
+        require(!vault.paused && !vault.offline) { "Reanuda la nube antes de gestionar usuarios compartidos." }
+    }
     private val d get()=ui.d
     private fun service()=Drive(requireNotNull(CloudVault(ui.host).load()){"Conecta Google Drive."},ui.host)
     private fun install(dir:Directory) {
         require(dir.hub==d.replica()?.hub && dir.list.isNotEmpty()){"Revisa el negocio y las cuentas publicadas."}
         require(!linked || dir.hub==prefs.getString("hub",null))
-        if(prefs.getString("rev",null)!=dir.rev) {
+        if(!linked || prefs.getString("rev",null)!=dir.rev) {
             d.replaceAccounts(dir.list)
             check(prefs.edit().putString("hub",dir.hub).putString("rev",dir.rev).commit())
+            vault.useDirectory()
         }
     }
     internal fun refresh(service:Drive=service()) {
-        if(linked) install(service.team())
+        if(linked && !vault.paused) install(service.team())
     }
     fun login(name:String,pw:String):Account {
-        if(linked) try { refresh() } catch(_:java.io.IOException) { /* última copia confirmada */ }
+        if(linked && !vault.paused) try { refresh() } catch(_:java.io.IOException) { /* última copia confirmada */ }
         return d.login(name,pw)
     }
     fun join(config:CloudConfig) {
@@ -85,11 +90,13 @@ class Team(private val ui:Screen) {
         service.received(book.events)
     }
     fun adopt() {
+        online()
         d.permit(ui.me)
         install(service().team())
         ui.signOut()
     }
     fun change(pw:String,name:String="",password:String="",admin:Boolean=false,op:String="seed") {
+        online()
         val actor=d.login(ui.me,pw)
         require(actor.admin && actor.validFor(ui.user)){"Acceso denegado"}
         val cloud=service()

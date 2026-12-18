@@ -43,7 +43,7 @@ private fun InputDevice.externalKeyboard(): Boolean =
         else vendorId != 0 || productId != 0)
 
 /** HID scanners send ordinary key events and need no USB permission. */
-class HidScanner(context: Context? = null) {
+class HidScanner(private val context: Context? = null) {
     private val prefs = context?.applicationContext?.usbPrefs()
 
     private class Scan {
@@ -59,10 +59,18 @@ class HidScanner(context: Context? = null) {
         descriptors.clear()
     }
 
-    fun handle(e: KeyEvent, onCode: (Int, String) -> Unit): Boolean {
-        val device = e.device ?: return false
-        if (!device.externalKeyboard()) return false
-        return route(device.id, device.descriptor, e, onCode)
+    fun handle(e: KeyEvent, allowInternal: Boolean = true, onCode: (Int, String) -> Unit): Boolean {
+        val device = e.device
+        if (device != null && device.externalKeyboard())
+            return route(device.id, device.descriptor, e, onCode)
+        if (!allowInternal || context?.terminalConfig()?.mode != "Teclado") return false
+        if (e.action == KeyEvent.ACTION_MULTIPLE) {
+            val data = barcode(e.characters) ?: return false
+            onCode(TERMINAL_ID, data)
+            return true
+        }
+        if (device == null || !integratedKeyboard(device, e)) return false
+        return route(device.id, device.descriptor, e, { _, data -> onCode(TERMINAL_ID, data) }, builtIn = true)
     }
 
     private val descriptors = mutableMapOf<Int, String>()
@@ -72,9 +80,13 @@ class HidScanner(context: Context? = null) {
         descriptor: String,
         e: KeyEvent,
         onCode: (Int, String) -> Unit,
+    ): Boolean = route(id, descriptor, e, onCode, false)
+
+    private fun route(
+        id: Int, descriptor: String, e: KeyEvent, onCode: (Int, String) -> Unit, builtIn: Boolean,
     ): Boolean {
         if (descriptors.put(id, descriptor) != descriptor) inputs.remove(id)
-        if (prefs != null && !ReaderChoice.load(prefs).accepts(descriptor)) {
+        if (!builtIn && prefs != null && !ReaderChoice.load(prefs).accepts(descriptor)) {
             inputs.remove(id)
             return false
         }
@@ -144,6 +156,7 @@ internal object EscPos {
         val rule = "-".repeat(columns - 1)
         line(style.name)
         bold = false
+        if (style.subtitle.isNotBlank()) line(style.subtitle)
         if (style.address.isNotBlank()) line(style.address)
         if (style.phone.isNotBlank()) line("Tel. " + style.phone)
         if (estimate != null) {
@@ -159,7 +172,7 @@ internal object EscPos {
             line("Precio unitario / Importe")
             line(rule)
             for ((i, row) in estimate.lines.withIndex()) {
-                if (i > 0) line("")
+                if (i > 0) repeat(style.spacing) { line("") }
                 line("${row.quantity} x ${row.name}")
                 if (row.discount > 0) line("Descuento " + percent(row.discount))
                 val unit = "${money(row.unit)} c/u"
@@ -196,7 +209,7 @@ internal object EscPos {
             val items = unpackParts(s.parts)
             if (items.isNotEmpty() && !s.returned()) {
                 items.forEachIndexed { i, row ->
-                    if (i > 0) line("")
+                    if (i > 0) repeat(style.spacing) { line("") }
                     line("${row.qty} x ${row.name}")
                     if (row.discount > 0) line("Descuento " + percent(row.discount))
                     val left = money(row.unit) + " c/u"
@@ -211,7 +224,7 @@ internal object EscPos {
                 if (s.currency == "USD") line("Subtotal " + money(items.sumOf { it.net }))
             } else {
                 s.cleanDetail().lineSequence().forEachIndexed { i, row ->
-                    if (i > 0 && !s.returned()) line("")
+                    if (i > 0 && !s.returned()) repeat(style.spacing) { line("") }
                     if (" c/u = " in row && " · " in row) {
                         line(row.substringBeforeLast(" · "))
                         line(row.substringAfterLast(" · "))
@@ -602,7 +615,10 @@ private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
         }
         if (status.isNotBlank()) note(status)
     }
-    if (settings) ReaderPanel(host, prefs, hardware.keyboards)
+    if (settings) {
+        terminalPanel()
+        ReaderPanel(host, prefs, hardware.keyboards)
+    }
 }
 
 internal fun Context.autoAdd() = usbPrefs().getBoolean("scanAdd", false)
