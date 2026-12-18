@@ -28,9 +28,6 @@ import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 
-private const val SCANNER = "scanner"
-private const val DISABLED = "off"
-private const val AUTO = "auto"
 private const val PRINTER = "printer"
 private const val WIDTH = "columns"
 
@@ -54,15 +51,32 @@ class HidScanner(context: Context? = null) {
 
     private val inputs = mutableMapOf<Int, Scan>()
 
-    fun reset() = inputs.clear()
+    fun reset() {
+        inputs.clear()
+        descriptors.clear()
+    }
 
-    fun handle(e: KeyEvent, onCode: (String) -> Unit): Boolean {
+    fun handle(e: KeyEvent, onCode: (Int, String) -> Unit): Boolean {
         val device = e.device ?: return false
         if (!device.externalKeyboard()) return false
-        val mode = prefs?.getString(SCANNER, AUTO) ?: AUTO
-        if (mode == DISABLED || (mode != AUTO && mode != device.descriptor)) return false
+        return route(device.id, device.descriptor, e, onCode)
+    }
+
+    private val descriptors = mutableMapOf<Int, String>()
+
+    internal fun route(
+        id: Int,
+        descriptor: String,
+        e: KeyEvent,
+        onCode: (Int, String) -> Unit,
+    ): Boolean {
+        if (descriptors.put(id, descriptor) != descriptor) inputs.remove(id)
+        if (prefs != null && !ReaderChoice.load(prefs).accepts(descriptor)) {
+            inputs.remove(id)
+            return false
+        }
         if (e.isCtrlPressed || e.isAltPressed || e.isMetaPressed) {
-            inputs.remove(device.id)
+            inputs.remove(id)
             return false
         }
         val enter =
@@ -77,7 +91,7 @@ class HidScanner(context: Context? = null) {
             }
         if (!enter && char == null) return false
         if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0)
-            accept(device.id, e.eventTime, if (enter) null else char, onCode)
+            accept(id, e.eventTime, if (enter) null else char) { code -> onCode(id, code) }
         return true
     }
 
@@ -274,8 +288,6 @@ private data class Printer(
     val generic: Boolean,
 )
 
-private data class Reader(val descriptor: String, val label: String)
-
 private data class Peripherals(val printers: List<Printer>, val keyboards: List<Reader>)
 
 private fun UsbDevice.printer(): Printer? {
@@ -309,7 +321,7 @@ private fun Context.detectPeripherals(): Peripherals {
                     inputs
                         .getInputDevice(id)
                         ?.takeIf { it.externalKeyboard() }
-                        ?.let { Reader(it.descriptor, "${it.name} · HID $id") }
+                        ?.let { Reader(it.descriptor, "${it.name} · HID $id", id) }
                 }
             }
             .getOrDefault(emptyList())
@@ -495,54 +507,7 @@ private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
         }
         if (status.isNotBlank()) note(status)
     }
-    if (settings) {
-        var mode by remember { mutableStateOf(prefs.getString(SCANNER, AUTO)) }
-        panel {
-            title("Lector de códigos")
-            note(
-                "Modo teclado HID con sufijo Enter o Tab. Escanea en Caja o Inventario para buscar, o en Producto para llenar el código."
-            )
-            choices(
-                listOf("Automático", "Apagado"),
-                when (mode) {
-                    AUTO -> "Automático"
-                    DISABLED -> "Apagado"
-                    else -> ""
-                },
-            ) {
-                mode = if (it == "Apagado") DISABLED else AUTO
-                prefs.edit().putString(SCANNER, mode).apply()
-            }
-            note(
-                "${hardware.keyboards.size} dispositivos HID. Para dos lectores simultáneos conecta ambos al hub y elige Automático."
-            )
-            var add by remember { mutableStateOf(prefs.getBoolean("scanAdd", false)) }
-            choices(listOf("Buscar", "Agregar en Caja"), if (add) "Agregar en Caja" else "Buscar") {
-                add = it == "Agregar en Caja"
-                prefs.edit().putBoolean("scanAdd", add).apply()
-            }
-            note(
-                "Agregar en Caja suma una unidad por lectura. Buscar conserva las últimas lecturas en pantalla."
-            )
-            if (hardware.keyboards.isEmpty()) note("No hay teclados HID externos conectados.")
-            if (mode == AUTO)
-                note(
-                    "Automático usa todos los teclados externos. Si usas otro teclado, selecciona el lector aquí."
-                )
-            else if (mode != DISABLED && hardware.keyboards.none { it.descriptor == mode })
-                note("El lector seleccionado está desconectado.", amber)
-            hardware.keyboards.forEach { reader ->
-                FilterChip(
-                    mode == reader.descriptor,
-                    {
-                        mode = reader.descriptor
-                        prefs.edit().putString(SCANNER, mode).apply()
-                    },
-                    { Text(reader.label) },
-                )
-            }
-        }
-    }
+    if (settings) ReaderPanel(host, prefs, hardware.keyboards)
 }
 
 internal fun Context.autoAdd() = usbPrefs().getBoolean("scanAdd", false)

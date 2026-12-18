@@ -1,5 +1,12 @@
 # Historial de versiones
 
+## 4.3 · Código de versión 12
+
+- Las casillas de selección permiten activar varios escáneres HID a la vez sin sustituir el anterior.
+- Se conserva la selección de la versión 4.2 y se pueden olvidar lectores desconectados.
+- Probar lectores muestra el código y el número de lecturas por dispositivo, sin tocar el carrito ni las existencias.
+- Se mantienen el esquema de Room y el script de Google Drive de 4.2.
+
 ## 4.2 · Código de versión 11
 
 - Lecturas HID simultáneas, descuentos, nombre opcional y tickets con menos avance y sin códigos de producto.

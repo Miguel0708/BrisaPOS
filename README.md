@@ -1,8 +1,19 @@
-# Brisa POS 4.2
+# Brisa POS 4.3
 
 Sistema de punto de venta e inventario para Android. Permite vender sin internet, cobrar en córdobas y dólares, registrar gastos y cerrar la caja. En Caja, usa **Cotizar** para mostrar o imprimir un presupuesto y **Cobrar** para registrar una venta.
 
-## Novedades de la versión 4.2
+## Dos lectores USB en la versión 4.3
+
+1. Conecta los dos escáneres al hub. Configura cada uno como teclado USB HID con Enter o Tab al final de la lectura.
+2. En **Ajustes → Dispositivos USB → Lector de códigos**, toca **Elegir** y marca ambos. Si venías de 4.2, el lector anterior puede estar marcado. La selección se guarda en el teléfono.
+3. Pulsa **Probar lectores** y escanea un código con cada uno. Desplázate hacia abajo para revisar el último código y el contador de cada HID. Con dos activos debes ver **2 de 2 con lectura**. La prueba no añade artículos ni modifica existencias.
+4. Pulsa **Finalizar prueba**. Elige **Agregar en Caja** para sumar una unidad por lectura o **Buscar** para consultar precios.
+
+Si Android asigna el mismo descriptor a dos dispositivos, se activan en grupo y Brisa separa las lecturas por ID HID. Si muestra un único HID, revisa la alimentación del hub, la conexión OTG, los cables y el modo de cada escáner. La aplicación necesita dos dispositivos de entrada para separar lecturas simultáneas. El modo Automático acepta todos los teclados externos.
+
+La versión 4.3 mantiene el script de Google Drive, la plantilla y la base de datos de 4.2.
+
+## Otras funciones
 
 | Pantalla | Función |
 | --- | --- |
@@ -11,7 +22,7 @@ Sistema de punto de venta e inventario para Android. Permite vender sin internet
 | Ventas → Facturas | Busca por fecha, hora, número, producto o nombre. Reimprime o devuelve unidades en la caja de origen. |
 | Ventas → Ganancias | Consulta las ventas netas y los márgenes por período y producto. Los tickets históricos sin costo no se incluyen en la ganancia. |
 | Ventas | Consulta clientes y cortes de esta caja. Registra pagos de impuestos. |
-| Ajustes → Dispositivos USB | Usa Automático para dos lectores HID con Enter o Tab. Activa Agregar en Caja para agregar con cada lectura. |
+| Ajustes → Dispositivos USB | Usa Elegir para marcar ambos lectores HID con Enter o Tab. Activa Agregar en Caja para agregar con cada lectura. |
 | Ajustes → Factura | Ajusta el avance de papel antes del corte. Los tickets omiten el SKU. |
 | Ajustes → Nube | Sube o baja el inventario de la hoja vinculada. Guarda o combina una copia cifrada del catálogo en una carpeta de Drive desde el selector de Android. |
 
@@ -30,9 +41,9 @@ Las cotizaciones dejan intactos el inventario y los reportes. No reservan produc
 
 ## Instalación
 
-[Descargar Brisa POS 4.2](https://github.com/Miguel0708/BrisaPOS/releases/tag/v4.2)
+[Descargar Brisa POS 4.3](https://github.com/Miguel0708/BrisaPOS/releases/tag/v4.3)
 
-Extrae el ZIP y abre `Brisa-POS-4.2.apk`. Si ya tienes Brisa, realiza una copia de seguridad y elige **Actualizar** sin desinstalar. Sigue la [guía de actualización](LEEME.txt) para activar los usuarios compartidos. Usa el [script de Google Drive](Brisa-Drive.txt) en la hoja original de tu negocio.
+Extrae el ZIP y abre `Brisa-POS-4.3.apk`. Si ya tienes Brisa, realiza una copia de seguridad y elige **Actualizar** sin desinstalar. Sigue la [guía de actualización](LEEME.txt) para activar los usuarios compartidos. Usa el [script de Google Drive](Brisa-Drive.txt) en la hoja original de tu negocio.
 
 - La plantilla con tres ejemplos ficticios se genera durante la compilación en `build/plantilla/Inventario-Brisa.xlsx`. También se incluye en el ZIP de MediaFire.
 - [Historial de versiones y verificación del APK](CHANGELOG.md)

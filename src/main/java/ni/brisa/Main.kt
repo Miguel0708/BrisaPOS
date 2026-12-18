@@ -135,9 +135,24 @@ class Main : ComponentActivity() {
             field = value
         }
 
+    internal fun resetReaders() = hid.reset()
+
+    internal var readerProbe: ((Int, String) -> Unit)? = null
+        set(value) {
+            hid.reset()
+            field = value
+        }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val handler = onScan
-        if (handler == null) hid.reset() else if (hid.handle(event, handler)) return true
+        val probe = readerProbe
+        if (handler == null && probe == null) hid.reset()
+        else if (
+            hid.handle(event) { id, code ->
+                if (probe != null) probe(id, code) else handler?.invoke(code)
+            }
+        )
+            return true
         return super.dispatchKeyEvent(event)
     }
 
@@ -453,7 +468,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         var confirm by remember { mutableStateOf("") }
         if (first) {
             panel(true) {
-                note("BRISA POS   /   4.2", mint)
+                note("BRISA POS   /   4.3", mint)
                 title("Bienvenido a Brisa")
                 FilledTonalButton({ join = !join }, enabled = !busy) {
                     Text(if (join) "Crear negocio nuevo" else "Conectarse a un negocio existente")
