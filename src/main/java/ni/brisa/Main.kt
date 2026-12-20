@@ -8,8 +8,8 @@ import androidx.activity.compose.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
@@ -138,6 +138,10 @@ class Main : ComponentActivity() {
 
     internal fun resetReaders() = hid.reset()
 
+    internal fun forgetReader(id: Int) = hid.forget(id)
+
+    internal var deviceScan: ((String, Int, String?) -> Unit)? = null
+
     internal var readerProbe: ((Int, String) -> Unit)? = null
         set(value) {
             hid.reset()
@@ -155,11 +159,20 @@ class Main : ComponentActivity() {
         val probe = readerProbe
         val internal = terminalProbe
         if (handler == null && probe == null && internal == null) hid.reset()
-        else if (hid.handle(event, allowInternal = internal != null || handler != null) { id, code ->
+        else if (
+            hid.handle(event, allowInternal = internal != null || handler != null) { id, code ->
                 if (internal != null && id == TERMINAL_ID) internal(code)
                 else if (probe != null) probe(id, code)
+                else if (handler != null && deviceScan != null)
+                    deviceScan?.invoke(
+                        code,
+                        id,
+                        if (id == TERMINAL_ID) null else event.device?.descriptor,
+                    )
                 else handler?.invoke(code)
-            }) return true
+            }
+        )
+            return true
         return super.dispatchKeyEvent(event)
     }
 
@@ -205,13 +218,23 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
     var returnTo by mutableStateOf("")
     var historySearch by mutableStateOf("")
 
+    private val guard = ReadGuard()
+    internal var heldRead by mutableStateOf<HeldRead?>(null)
+
+    private fun endRead() {
+        guard.clear()
+        heldRead = null
+    }
+
     fun clearBasket() {
+        endRead()
         cart.clear()
         discounts.clear()
         scans = emptyList()
     }
 
     fun removeItem(id: Long) {
+        endRead()
         cart.remove(id)
         discounts.remove(id)
     }
@@ -242,13 +265,37 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
             host.onScan = value
         }
 
-    fun searchScan(code: String) {
-        val hit = products.firstOrNull { it.code.equals(code, true) || it.sku.equals(code, true) }
+    internal fun confirmSecond(held: HeldRead) {
+        if (heldRead !== held || busy || tab != "Caja" || detail.isNotEmpty()) return
+        endRead()
+        val p = products.firstOrNull { it.id == held.id && !it.archived } ?: return
+        if (cart[p.id] != held.quantity || held.quantity >= p.stock) {
+            msg("Verifica las existencias y el carrito")
+            return
+        }
+        cart[p.id] = held.quantity + 1
+    }
+
+    fun searchScan(code: String) = scanFrom(code, TERMINAL_ID, null)
+
+    internal fun scanFrom(
+        code: String,
+        device: Int,
+        descriptor: String?,
+        now: Long = android.os.SystemClock.elapsedRealtime(),
+    ) {
+        heldRead = null
+        val prefs = host.usbPrefs()
+        val matches = products.filter { it.code.equals(code, true) || it.sku.equals(code, true) }
+        val active = matches.filterNot { it.archived }
+        val hit = active.firstOrNull() ?: matches.firstOrNull()
         scans = (listOf(code) + scans.filterNot { it == code }).take(4)
-        if (tab == "Caja" && hit != null && !hit.archived && host.autoAdd()) {
+        if (tab == "Caja" && hit != null && active.size == 1 && prefs.addFrom(descriptor)) {
             val qty = cart[hit.id] ?: 0
             if (qty >= hit.stock) msg("Sin más existencias de ${hit.name}")
-            else cart[hit.id] = qty + 1
+            else if (guard.repeated(hit.id, code, device, now, qty, prefs.getInt("guardMs", 0))) {
+                heldRead = HeldRead(hit.id, qty, hit.name)
+            } else cart[hit.id] = qty + 1
             query = ""
             scanned = ""
             return
@@ -257,7 +304,8 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         scanned = code
         onlyLow = false
         archived = admin && tab == "Inventario" && hit?.archived == true
-        if (hit == null) msg("Código nuevo · $code")
+        if (active.size > 1) msg("Código compartido · Elige el producto")
+        else if (hit == null) msg("Código nuevo · $code")
         else if (hit.archived && !archived) msg("Este producto está archivado")
         else msg("${hit.name} · ${money(hit.price)}")
     }
@@ -323,6 +371,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
     }
 
     fun go(s: String) {
+        endRead()
         if (s == "Ventas") day = LocalDate.now()
         scans = emptyList()
         returnTo = ""
@@ -361,10 +410,19 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         host.terminalListener(posConfig, canScan || (admin && detail == "Producto" && !busy)) {
             if (!busy) scanHandler?.invoke(it)
         }
-        DisposableEffect(canScan) {
+        DisposableEffect(canScan, tab, detail) {
             val search: (String) -> Unit = ::searchScan
-            if (canScan) scanHandler = search
-            onDispose { if (scanHandler === search) scanHandler = null }
+            if (canScan) {
+                scanHandler = search
+                host.deviceScan = { code, id, descriptor ->
+                    if (!busy && detail.isEmpty()) scanFrom(code, id, descriptor)
+                }
+            }
+            onDispose {
+                if (scanHandler === search) scanHandler = null
+                host.deviceScan = null
+                endRead()
+            }
         }
         val tabs = listOf("Caja", "Inventario", "Ventas", "Configuración")
         val icons =
@@ -443,7 +501,8 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
                             admin && detail == "Importar Excel" -> stack { ExcelImport() }
                             admin && detail == "Cierre de caja" -> stack { closingPanel() }
                             admin && detail == "Todas las cajas" -> stack { combinedReport() }
-                            detail == "Factura" || detail == "Editar factura" -> stack { invoicePanel() }
+                            detail == "Factura" || detail == "Editar factura" ->
+                                stack { invoicePanel() }
                             admin && detail == "Nube" -> stack { CloudPanel() }
                             admin && detail == "Tipo de cambio" -> stack { exchangePanel() }
                             detail == "Impresoras y USB" -> stack { UsbSettings() }
@@ -480,7 +539,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         var confirm by remember { mutableStateOf("") }
         if (first) {
             panel(true) {
-                note("BRISA POS   /   4.3.2", mint)
+                note("BRISA POS   /   4.4", mint)
                 title("Bienvenido a Brisa")
                 FilledTonalButton({ join = !join }, enabled = !busy) {
                     Text(if (join) "Crear negocio nuevo" else "Conectarse a un negocio existente")
@@ -587,7 +646,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
             }
             option("Factura", "Logo, posición, texto y espacio entre productos")
             HorizontalDivider()
-            option("Impresoras y USB", "Impresora, lector H10 y escáneres USB")
+            option("Impresoras y USB", "Perfiles de caja, lectores e impresora")
         }
         if (admin) {
             title(if (team.linked) "Usuarios del negocio" else "Usuarios locales")
@@ -727,23 +786,30 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         }
         val terminal = remember { host.terminalConfig() }
         if (terminal.mode == "Teclado") {
-            OutlinedTextField(query, { text ->
-                if (text.endsWith('\n') || text.endsWith('\r') || text.endsWith('\t')) {
-                    if (!busy) barcode(text)?.let { searchScan(it) }
-                } else if (text.length <= 120) {
-                    query = text
-                    scanned = ""
-                }
-            }, Modifier.fillMaxWidth(), singleLine = true,
+            OutlinedTextField(
+                query,
+                { text ->
+                    if (text.endsWith('\n') || text.endsWith('\r') || text.endsWith('\t')) {
+                        if (!busy) barcode(text)?.let { searchScan(it) }
+                    } else if (text.length <= 120) {
+                        query = text
+                        scanned = ""
+                    }
+                },
+                Modifier.fillMaxWidth(),
+                singleLine = true,
                 label = { Text("Nombre, SKU o código de barras") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = {
-                    if (!busy) barcode(query)?.let { searchScan(it) }
-                }))
-        } else field("Nombre, SKU o código de barras", query) {
-            query = it
-            scanned = ""
-        }
+                keyboardActions =
+                    KeyboardActions(
+                        onSearch = { if (!busy) barcode(query)?.let { searchScan(it) } }
+                    ),
+            )
+        } else
+            field("Nombre, SKU o código de barras", query) {
+                query = it
+                scanned = ""
+            }
         if (query.isNotBlank())
             TextButton({
                 query = ""
@@ -1076,6 +1142,7 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
 
     @Composable
     fun cashDesk() {
+        ReaderStatus()
         BoxWithConstraints(Modifier.fillMaxSize()) {
             if (maxWidth >= 700.dp)
                 Row {
@@ -1207,7 +1274,9 @@ class Screen(val db: Local, val scope: CoroutineScope, val host: Main) {
         }
         action(if (tab == "Caja") "Nueva venta" else "Volver al historial") { back() }
         PrintReceipt(s)
-        TextButton({ detail = "Editar factura" }, enabled = !busy) { Text("Editar diseño de factura") }
+        TextButton({ detail = "Editar factura" }, enabled = !busy) {
+            Text("Editar diseño de factura")
+        }
         if (admin && tab == "Ventas" && !s.returned()) refundPanel(s)
     }
 

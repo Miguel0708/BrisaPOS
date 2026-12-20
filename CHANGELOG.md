@@ -1,5 +1,12 @@
 # Historial de versiones
 
+## 4.4 · Código de versión 15
+
+- Perfiles locales Teléfono + hub y POS H10 con preferencias independientes. Personalizado conserva los ajustes de 4.3.2.
+- Estado de lectores USB en Caja, alias y opción de consultar o agregar por lector. Prueba por ID y reconexión por descriptor.
+- Protección ajustable frente a la doble lectura de un código entre dispositivos y botón Sumar 1. Selección manual cuando hay coincidencias múltiples.
+- Se mantienen el esquema de datos, la plantilla de inventario y el script de Google Drive.
+
 ## 4.3.2 · Código de versión 14
 
 - Detección del modelo H10, prueba del lector integrado, teclado y mensajes configurables.

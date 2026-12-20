@@ -1,0 +1,25 @@
+BRISA POS 4.4    /    DOS EQUIPOS, UN INVENTARIO
+
+ANTES DE INSTALAR
+Si vienes de 4.3.2, sincroniza y guarda una copia de seguridad. Extrae el ZIP y toca Brisa-POS-4.4.apk en cada equipo. Elige Actualizar sin desinstalar. Si Android avisa de una firma distinta, detente y conserva los datos. No cambies el script, la URL ni la clave de Drive.
+
+En Ajustes → Impresoras y USB → Perfil de caja, elige el perfil en cada equipo. Al actualizar, Personalizado conserva los ajustes anteriores. Los otros dos perfiles empiezan con sus propios valores y recuerdan los cambios. Para volver al anterior, pulsa Volver a ajustes personalizados. Cambiar de perfil solo cambia los periféricos y su funcionamiento en este equipo.
+
+01   TELÉFONO CON LA PISTOLA Y LA BOLITA
+1. Habilita OTG si tu teléfono lo requiere. Conecta al teléfono el hub USB con los dos lectores por cable. Usa puertos de datos. Si falta energía, utiliza un hub compatible con alimentación externa. En ambos lectores activa USB HID (teclado) y Enter o Tab al final. El manual del lector suele incluir los códigos para hacerlo.
+2. Elige Teléfono + hub. El modo Automático admite todos los teclados externos. Para limitarlo a los dos lectores pulsa Elegir y marca ambos. Así también podrás ver si falta uno en Caja.
+3. Pulsa Probar lectores. Escanea primero con la pistola y fíjate en el ID que cambia. Usa otro código en la bolita. Repite con ambos casi a la vez. Debes ver 2 de 2 con lectura, cada código completo y su contador. Termina la prueba. El carrito y las existencias no cambian.
+4. Pulsa Configurar junto a cada lector, asigna Pistola o Bolita y toca Listo. Para que ambos vendan, selecciona Agregar en Caja y deja ambos en General. Si quieres usar uno solo para ver precios, elige Consultar en ese lector. Las asignaciones individuales prevalecen sobre General. En Inventario solo se busca.
+5. En Caja, prueba un producto con al menos dos unidades. Si dos lectores distintos agregan el mismo código en menos de 0,6 segundos, se suma una sola unidad. Pulsa Sumar 1 si eran dos. La siguiente lectura cierra el aviso. También puedes cambiar la cantidad en el carrito. El filtro es configurable y no bloquea repeticiones con el mismo lector. Si hay varios productos activos con el mismo código, elige el correcto en pantalla.
+6. Vacía el carrito sin cobrar. Desconecta y vuelve a conectar el hub. Revisa los nombres en Caja y repite la prueba. Si Android cambia el identificador al mover el cable, vuelve a seleccionar el lector. Si hay un solo ID prueba cada lector por separado. Si hay dos ID con el mismo descriptor, se identifican por ID durante la lectura pero comparten nombre y función.
+7. Si usas impresora externa, selecciónala y pulsa Imprimir prueba. Para USB ESC/POS selecciona 58 u 80 mm y concede el permiso cuando Android lo solicite.
+
+02   POS H10 SIN ACCESORIOS
+1. Elige POS H10. Brisa activa Teclado para el lector integrado y deja los lectores USB apagados inicialmente. En la utilidad de escaneo del fabricante activa una sola salida, teclado con Enter.
+2. Pulsa Probar lector integrado y usa el botón del H10. Comprueba el código. Si el equipo pega texto, toca primero el campo de prueba. Si aparece como teclado USB, activa Automático en Lector de códigos y prueba allí. Para salida por mensajes, usa solo los valores del fabricante y consulta LEEME.txt.
+3. En Lector de códigos elige Agregar en Caja si quieres que cada lectura agregue el producto. De forma inicial ambos perfiles consultan precios.
+4. Coloca papel. Prueba Interna SUNMI si se detecta el servicio compatible. En otro caso usa Imprimir con Android y elige el servicio del fabricante para 58 mm. Pulsa Imprimir prueba. El nombre H10 por sí solo no garantiza un lector, una impresora o servicios compatibles. Algunos equipos requieren el SDK del fabricante.
+
+03   GOOGLE DRIVE
+Si ya están vinculados, solo sincroniza. Para un H10 nuevo, el administrador debe tener publicados los usuarios del negocio. Abre Ajustes → Nube → Mostrar QR para vincular en el teléfono. En el primer inicio del H10 elige Conectarse a un negocio existente → Escanear QR → Descargar usuarios e inventario. Si no tiene cámara usa la misma URL /exec y la clave privada. No compartas el QR ni la clave. No importes de nuevo el Excel.
+Sincroniza en ambos y compara el mismo SKU. Comprueba que cada uno mantiene su perfil. Las ventas y existencias se comparten al sincronizar. Sin conexión las cajas pueden vender la misma última unidad. Espera la sincronización antes de vender las últimas existencias desde otro equipo.

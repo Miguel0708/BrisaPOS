@@ -34,7 +34,7 @@ import kotlinx.coroutines.sync.Mutex
 private const val PRINTER = "printer"
 private const val WIDTH = "columns"
 
-private fun Context.usbPrefs() = getSharedPreferences("usb_devices", Context.MODE_PRIVATE)
+
 
 private fun InputDevice.externalKeyboard(): Boolean =
     !isVirtual &&
@@ -44,7 +44,11 @@ private fun InputDevice.externalKeyboard(): Boolean =
 
 /** HID scanners send ordinary key events and need no USB permission. */
 class HidScanner(private val context: Context? = null) {
-    private val prefs = context?.applicationContext?.usbPrefs()
+    private var prefs = context?.applicationContext?.usbPrefs()
+    fun forget(id:Int) {
+        descriptors.remove(id)
+        inputs.remove(id)
+    }
 
     private class Scan {
         val buffer = StringBuilder()
@@ -55,6 +59,7 @@ class HidScanner(private val context: Context? = null) {
     private val inputs = mutableMapOf<Int, Scan>()
 
     fun reset() {
+        prefs = context?.applicationContext?.usbPrefs()
         inputs.clear()
         descriptors.clear()
     }
@@ -86,7 +91,8 @@ class HidScanner(private val context: Context? = null) {
         id: Int, descriptor: String, e: KeyEvent, onCode: (Int, String) -> Unit, builtIn: Boolean,
     ): Boolean {
         if (descriptors.put(id, descriptor) != descriptor) inputs.remove(id)
-        if (!builtIn && prefs != null && !ReaderChoice.load(prefs).accepts(descriptor)) {
+        val current = prefs
+        if (!builtIn && current != null && !ReaderChoice.load(current).accepts(descriptor)) {
             inputs.remove(id)
             return false
         }
@@ -348,7 +354,10 @@ private fun Context.detectPeripherals(): Peripherals {
                     .sortedBy { it.address }
             }
             .getOrDefault(emptyList())
-    val keyboards =
+    return Peripherals(printers, attachedReaders())
+}
+
+internal fun Context.attachedReaders(): List<Reader> =
         runCatching {
                 val inputs =
                     getSystemService(InputManager::class.java)
@@ -361,8 +370,7 @@ private fun Context.detectPeripherals(): Peripherals {
                 }
             }
             .getOrDefault(emptyList())
-    return Peripherals(printers, keyboards)
-}
+
 
 private fun UsbManager.connected(p: Printer): UsbDevice =
     deviceList[p.address]?.takeIf { it.printer() == p }
@@ -454,6 +462,21 @@ private suspend fun Context.printUsb(
 @Composable
 private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
     val settings = s == null && estimate == null
+    var profile by remember {mutableStateOf(host.equipment())}
+    var printing by remember { mutableStateOf(false) }
+    if(settings) EquipmentPanel(profile,!printing) {
+        if(it!=profile && !printing) {
+            host.activate(it)
+            host.resetReaders()
+            profile=it
+        }
+    }
+    key(profile) { EquipmentDetail(s,estimate,profile,printing){printing=it} }
+}
+
+@Composable
+private fun Screen.EquipmentDetail(s: Sale?, estimate: Estimate?,profile:Equipment, sending:Boolean, setSending:(Boolean)->Unit) {
+    val settings = s==null && estimate==null
     val context = host.applicationContext
     val prefs = remember { context.usbPrefs() }
     var hardware by remember { mutableStateOf(Peripherals(emptyList(), emptyList())) }
@@ -470,7 +493,7 @@ private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
     var address by remember { mutableStateOf("") }
     var columns by remember { mutableIntStateOf(prefs.getInt(WIDTH, 32)) }
     var status by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
+
     val printers = hardware.printers
     val selected =
         printers.singleOrNull { it.address == address && it.model == model }
@@ -501,7 +524,9 @@ private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
             }
         }
     }
-    val route = selectRoute(saved, !model.isNullOrEmpty(), sunmi != null, selected != null)
+    val route = preferredPrinter(profile,saved,!model.isNullOrEmpty(), sunmi != null,selected!=null)
+    if(settings && profile==Equipment.PHONE) ReaderPanel(host,prefs,hardware.keyboards)
+    if(settings && profile==Equipment.H10) terminalPanel()
     val bt = paired.find { it.key == route }
     val label = when (route) {
         SUNMI -> "Interna SUNMI · 58 mm"
@@ -592,7 +617,7 @@ private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
             enabled = available && !checking && !sending,
         ) {
             if (sending) return@action
-            sending = true
+            setSending(true)
             val width = columns
             status = if (route == USB_PRINT) "Acepta el permiso USB si Android lo solicita." else ""
             printScope.launch {
@@ -608,7 +633,7 @@ private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
                 } catch (_: Exception) {
                     status = "Sin confirmación. Revisa la impresora y el papel antes de reintentar."
                 } finally {
-                    sending = false
+                    setSending(false)
                     if (route == SUNMI) refresh++
                 }
             }
@@ -616,9 +641,14 @@ private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
         if (status.isNotBlank()) note(status)
     }
     if (settings) {
-        terminalPanel()
-        ReaderPanel(host, prefs, hardware.keyboards)
+        if(profile!=Equipment.H10) terminalPanel()
+        if(profile!=Equipment.PHONE) ReaderPanel(host, prefs, hardware.keyboards)
     }
 }
 
-internal fun Context.autoAdd() = usbPrefs().getBoolean("scanAdd", false)
+internal fun preferredPrinter(profile:Equipment,saved:String?,previousUsb:Boolean,sunmi:Boolean,usb:Boolean):String =
+    saved ?: when(profile) {
+        Equipment.PHONE -> USB_PRINT
+        Equipment.H10 -> if(sunmi) SUNMI else SYSTEM_PRINT
+        Equipment.CURRENT -> selectRoute(null,previousUsb,sunmi,usb)
+    }

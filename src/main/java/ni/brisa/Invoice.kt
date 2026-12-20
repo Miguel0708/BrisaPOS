@@ -242,7 +242,7 @@ fun Screen.invoicePanel() {
             TextButton({ s = s.copy(image = "") }) { Text("Quitar logo") }
         }
     val widths = listOf("58 mm", "80 mm")
-    val prefs = host.getSharedPreferences("usb_devices", 0)
+    val prefs = host.usbPrefs()
     var cols by remember { mutableIntStateOf(if (prefs.getString(OUTPUT_KEY, USB_PRINT) == USB_PRINT) prefs.getInt("columns", 32) else 32) }
     panel {
         note("Separación de productos")

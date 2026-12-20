@@ -71,6 +71,7 @@ internal fun ReaderPanel(host: Main, prefs: SharedPreferences, readers: List<Rea
     val active = readers.filter { choice.accepts(it.descriptor) }
     var testing by remember { mutableStateOf(false) }
     val results = remember { mutableStateMapOf<Int, Probe>() }
+    var revision by remember { mutableIntStateOf(0) }
     fun update(next: ReaderChoice) {
         choice = next
         next.save(prefs)
@@ -153,9 +154,15 @@ internal fun ReaderPanel(host: Main, prefs: SharedPreferences, readers: List<Rea
                 prefs.edit().putBoolean("scanAdd", autoAdd).apply()
             }
             note(
-                if (autoAdd) "Cada lectura suma una unidad al carrito de Caja."
+                if (autoAdd) "Los lectores en General agregan una unidad por lectura válida."
                 else "Busca por código y muestra las últimas lecturas en Caja o Inventario."
             )
+        }
+        if (choice.mode != ReaderMode.OFF) {
+            for ((descriptor, group) in active.groupBy { it.descriptor }) key(descriptor) {
+                ReaderOptions(prefs, group) { revision++ }
+            }
+            GuardOptions(prefs)
         }
         FilledTonalButton(
             {
@@ -178,7 +185,7 @@ internal fun ReaderPanel(host: Main, prefs: SharedPreferences, readers: List<Rea
             )
             for (r in active) {
                 HorizontalDivider()
-                Text(r.label)
+                key(revision) { Text(prefs.alias(r) + " · ID " + r.id) }
                 val last = results[r.id]
                 if (last == null) note("Esperando código…", mint)
                 else {

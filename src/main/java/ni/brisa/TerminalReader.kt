@@ -47,14 +47,18 @@ internal data class TerminalConfig(
 
     fun save(context: Context) {
         require(valid())
-        context.getSharedPreferences("terminal432", 0).edit()
+        context.readerPrefs().edit()
             .putString("mode", mode).putString("action", action).putString("extra", extra).apply()
     }
 }
 
 internal fun Context.terminalConfig(): TerminalConfig {
-    val p = getSharedPreferences("terminal432", 0)
-    val default = if (isH10() || builtInScanner() != null) "Teclado" else "Apagado"
+    val p = readerPrefs()
+    val default = when (equipment()) {
+        Equipment.PHONE -> "Apagado"
+        Equipment.H10 -> "Teclado"
+        Equipment.CURRENT -> if (isH10() || builtInScanner() != null) "Teclado" else "Apagado"
+    }
     return TerminalConfig(p.getString("mode", default)!!,
         p.getString("action", SCAN_ACTION)!!, p.getString("extra", "barcode")!!)
 }

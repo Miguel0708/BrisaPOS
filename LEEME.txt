@@ -1,7 +1,9 @@
-BRISA POS 4.3.2   |   Guía rápida
+BRISA POS 4.4   |   Guía rápida
 
-ACTUALIZAR DESDE 4.2, 4.3 O 4.3.1
-Sincroniza tus cajas y guarda una copia de seguridad. Extrae el ZIP, abre Brisa-POS-4.3.2.apk y elige Actualizar. Conserva la instalación anterior. No hace falta cambiar el script, la URL ni la clave de Google Drive.
+Empieza por CONFIGURAR-4.4.txt para configurar Teléfono + hub, POS H10 y la protección contra lecturas duplicadas.
+
+ACTUALIZAR DESDE 4.2, 4.3, 4.3.1 O 4.3.2
+Sincroniza tus cajas y guarda una copia de seguridad. Extrae el ZIP, abre Brisa-POS-4.4.apk y elige Actualizar. Conserva la instalación anterior. No hace falta cambiar el script, la URL ni la clave de Google Drive.
 
 Lector integrado del POS H10
 
@@ -45,7 +47,7 @@ DOS ESCÁNERES EN EL MISMO HUB
 ACTUALIZAR DESDE 4.0 O 4.1
 1. Sincroniza las cajas. Guarda una copia privada de la hoja completa en Google Drive y conserva las instalaciones actuales. La hoja no contiene todos los datos locales.
 2. Para que aparezca la pestaña Recepciones Brisa 4.2, abre la hoja ORIGINAL > Extensiones > Apps Script. Reemplaza el contenido de Código.gs por Brisa-Drive.txt del ZIP. Guarda. En Implementar > Gestionar implementaciones, edita con el lápiz la aplicación web actual. Elige Nueva versión > Implementar. Se mantienen la URL /exec y la clave. No ejecutes check ni vuelvas a crear el negocio. Si ya tienes una pestaña tuya con ese nombre, renómbrala antes. Se crea automáticamente al guardar en la nube una recepción. Sin este cambio se siguen sincronizando las existencias con el script 4.0.
-3. Extrae el ZIP y abre Brisa-POS-4.3.2.apk en cada teléfono. Elige Actualizar. Si Android rechaza la firma, no desinstales ni borres datos. Haz las primeras pruebas con datos de ejemplo en una caja separada.
+3. Extrae el ZIP y abre Brisa-POS-4.4.apk en cada teléfono. Elige Actualizar. Si Android rechaza la firma, no desinstales ni borres datos. Haz las primeras pruebas con datos de ejemplo en una caja separada.
 4. En Ajustes > Nube, comprueba la hora y el estado de sincronización. Conserva los permisos de acceso de la hoja. No vuelvas a importar Excel si tu inventario ya está cargado.
 
 CAJA Y DISPOSITIVOS
@@ -83,7 +85,7 @@ COTIZAR O VENDER
 SI YA USAS 3.2
 1. Sincroniza todas las cajas y comprueba los saldos. Guarda una copia privada de la hoja completa con Archivo > Hacer una copia. Cierra Brisa en todos los equipos. No desinstales ni borres datos.
 2. En la hoja ORIGINAL de Google abre Extensiones > Apps Script. Reemplaza todo Código.gs por Brisa-Drive.txt y guarda. Implementar > Gestionar implementaciones > lápiz > Nueva versión > Implementar. Conserva la URL /exec y la clave. No ejecutes check, team40 ni doPost. La biblioteca no se usa.
-3. Extrae el ZIP. Instala Brisa-POS-4.3.2.apk en cada equipo con Actualizar. Si Android rechaza la firma, detente y conserva la instalación anterior.
+3. Extrae el ZIP. Instala Brisa-POS-4.4.apk en cada equipo con Actualizar. Si Android rechaza la firma, detente y conserva la instalación anterior.
 4. En la caja principal entra como administrador. En Ajustes > Nube selecciona Sincronizar ahora. Espera la confirmación. Verifica las existencias. Se recuperan las filas ausentes del último inventario guardado. Si faltan ID, solo se reasignan por SKU cuando coinciden nombre, código y stock. Ante discrepancias, compara con el respaldo. Archiva los productos que ya no vendas.
 5. Revisa los usuarios de esta caja. Crea aquí los que solo existían en otras cajas. En Ajustes > Nube > Usuarios compartidos escribe tu contraseña de administrador y usa Publicar mis usuarios una sola vez, antes de compartir el acceso. El administrador que publica puede gestionar usuarios. Para habilitar la gestión en otros administradores que ya existían, usa Restablecer contraseña en sus cuentas. Los nuevos administradores ya la tienen habilitada.
 6. En los teléfonos que ya tenían Brisa, sincroniza primero con el mismo negocio. En Ajustes > Nube selecciona Usar cuentas del negocio y confirma. Esto sustituye todas las cuentas locales, incluyendo contraseñas y permisos. El historial conserva los nombres originales. Inicia sesión con una cuenta publicada.
@@ -95,7 +97,7 @@ SEGURIDAD
 El QR contiene la URL y clave permanente. Solo el administrador debe manejarlo en equipos de confianza. No lo publiques. La clave permite acceder al inventario, movimientos y directorio cifrado. La app restringe la interfaz por rol. No compartas la hoja ni el proyecto. Las contraseñas usan PBKDF2-SHA256, sal aleatoria individual y 600000 iteraciones. El directorio se cifra con AES-GCM usando la clave del negocio. No edites ni borres _Cuentas40 ni _Brisa32. La pestaña oculta no sustituye los controles de acceso de Drive. Conserva un administrador activo y protege sus credenciales. El directorio admite hasta 49000 caracteres serializados. Si una petición queda sin confirmar, sincroniza antes de repetir.
 
 SI EMPIEZAS DESDE CERO
-1. Instala el APK de Brisa 4.3.2 en el primer teléfono.
+1. Instala el APK de Brisa 4.4 en el primer teléfono.
 2. En una carpeta privada de Google Drive sube Inventario-Brisa.xlsx. Ábrelo con Hojas de cálculo de Google. En Archivo elige Guardar como Hojas de cálculo de Google. Trabaja desde la nueva hoja nativa, sin la etiqueta XLSX. Ponle un nombre claro como Brisa POS - Tienda. El Excel original es solo la plantilla.
 3. En Inventario conserva los encabezados A1:H1. Borra las filas de ejemplo. Si el primer teléfono ya tiene productos, deja solo los encabezados. Si está vacío, puedes llenar la plantilla aquí antes de conectar. Usa SKU únicos y trata los códigos como texto para preservar los ceros. Los importes son números en C$ y las existencias son enteras. No modifiques los títulos.
 4. En la hoja nativa elige Extensiones > Apps Script. Reemplaza el contenido de Código.gs por TODO el texto de Brisa-Drive.txt y guarda. Elige prepararBrisa en el selector superior y pulsa Ejecutar. Autoriza el acceso con la cuenta propietaria tras revisar el código y los permisos. Regresa a la hoja y copia la clave de 64 caracteres del cuadro de diálogo. Si la pierdes, ejecutar prepararBrisa de nuevo muestra la misma clave.
