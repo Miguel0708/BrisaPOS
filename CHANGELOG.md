@@ -1,5 +1,13 @@
 # Historial de versiones
 
+## 5.0 · Código de versión 16
+
+- Turnos por cajero y dispositivo, ventas en espera, pago mixto, crédito, abonos y saldos por cobrar o pagar. Cambios en comprobantes, devoluciones y arqueo.
+- Aviso sonoro de código desconocido, conteo físico, alertas de vencimiento, sugerencias de compra, historial de precios y etiquetas Code 128.
+- Panel de ventas y ganancias, comparación con ayer, gráficas, productos destacados, resultados por cajero y actividad por usuario.
+- Google Drive incorpora operaciones, control de instalaciones y copias programadas de la hoja. Requiere actualizar la implementación de Apps Script. La URL y la clave se conservan.
+- Migración local de esquema 5 a 6. Consulta CONFIGURAR-5.0.txt antes de actualizar.
+
 ## 4.4 · Código de versión 15
 
 - Perfiles locales Teléfono + hub y POS H10 con preferencias independientes. Personalizado conserva los ajustes de 4.3.2.

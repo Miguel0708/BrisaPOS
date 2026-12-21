@@ -66,8 +66,10 @@ assert.throws(()=>team40(ss,q),/administrador/)
 q.proof='proof'
 assert(team40(ss,q).rev!==rev)
 const ContentService={MimeType:{JSON:"json"},createTextOutput:t=>({setMimeType:()=>JSON.parse(t)})}
-const PropertiesService={getScriptProperties:()=>({getProperties:()=>({key:"sample",file:"doc",tab:"1"})})}
-const LockService={getScriptLock:()=>({tryLock:()=>true,hasLock:()=>true,releaseLock:()=>{}})}
+const values={key:"sample",file:"doc",tab:"1"}
+const PropertiesService={getScriptProperties:()=>({getProperties:()=>({...values}),getProperty:k=>values[k],setProperty:(k,v)=>values[k]=v,setProperties:o=>Object.assign(values,o)})}
+Utilities.base64EncodeWebSafe=b=>b.toString('base64url')
+const LockService={getScriptLock:()=>({waitLock:()=>true,tryLock:()=>true,hasLock:()=>true,releaseLock:()=>{}})}
 SpreadsheetApp.openById=()=>ss
 const post=q=>doPost({postData:{contents:JSON.stringify(q)}})
 assert(!post({op:"team",key:"wrong"}).ok)
@@ -90,5 +92,37 @@ assert.deepEqual(entries[1].slice(4),['Fac1','Café',3,5,15])
 const latest=read()
 assert(write(latest.rev,latest.book).ok)
 assert(tabs['Recepciones Brisa 4.2'].data.length===2)
-console.log("Brisa 4.2 endpoint OK")
+const main={station:id(),stationName:'tel',key:'sample',op:'devices5',proof:'proof'}
+const tablet={station:id(),stationName:'h10',key:'sample',op:'read'}
+assert(post(tablet).ok)
+assert(!post({...main,proof:'wrong'}).ok)
+const inventory=post(main)
+assert(inventory.ok && inventory.devices.length===2)
+const target=inventory.devices.find(x=>x.name==='h10').id
+assert(!post({...main,target:inventory.self,block:true}).ok)
+assert(post({...main,target,block:true}).ok)
+assert(!post(tablet).ok && !post({...tablet,op:'team'}).ok && !post({...tablet,op:'write'}).ok)
+assert(!post({...tablet,station:id()}).ok)
+assert(!post({op:'read',key:'sample'}).ok)
+assert(post({...main,target,block:false}).ok && post(tablet).ok)
+const update=post(tablet)
+update.book.events.mixto=JSON.stringify(['h10','Venta',1235,'a',2200,'Mixto','pan','NIO',2200,5,800])
+update.book.events.credito=JSON.stringify(['h10','Venta',1236,'a',4100,'Crédito','más','NIO',4100,6,0])
+update.book.events.deuda=JSON.stringify(['h10','Por cobrar','2026-01-01','a',4100,'ref','Factura #6','sale',1236])
+assert(post({...tablet,op:'write',book:update.book,rev:update.rev}).ok)
+assert.deepEqual(tabs.Ventas.data.at(-2).slice(9),[8,14,0])
+assert.deepEqual(tabs.Ventas.data.at(-1).slice(9),[0,0,41])
+assert.strictEqual(tabs['Operaciones Brisa 5.0'].data[1][4],41)
+let copies=0,triggers=[]
+const ScriptApp={getProjectTriggers:()=>triggers,newTrigger:name=>({timeBased(){return this},everyDays(){return this},atHour(){return this},inTimezone(){return this},create(){triggers.push({getHandlerFunction:()=>name})}})}
+ss.copy=()=>({getId:()=>String(++copies)})
+ss.getSpreadsheetTimeZone=()=>'America/Managua'
+Utilities.formatDate=()=>'2026-01-01'
+activarCopiasDiarias()
+activarCopiasDiarias()
+assert(copies===1 && triggers.length===1 && post(main).backup>0)
+Utilities.formatDate=()=>'2026-01-02'
+copiaDiariaBrisa()
+assert(copies===2)
+console.log("Brisa 5.0 · libro, bloqueo, abonos y respaldo OK")
 `)

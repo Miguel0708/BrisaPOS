@@ -146,19 +146,19 @@ private suspend fun Context.sendBluetooth(route: String, bytes: ByteArray) = wit
     }
 }
 
-internal suspend fun Main.print58(route: String, sale: Sale?, estimate: Estimate?): String {
+internal suspend fun Main.print58(route: String, sale: Sale?, estimate: Estimate?,labelJob:RollReceipt?=null): String {
     if (!printLock.tryLock()) throw IOException("Ya hay una impresión en curso.")
     try {
         val style = invoiceStyle(this)
         if (route == SYSTEM_PRINT) {
             val receipt = withContext(Dispatchers.Default) {
-                RollReceipt(EscPos.rows(sale, 32, style, estimate), style.logo(32), style.feed)
+                labelJob ?: RollReceipt(EscPos.rows(sale, 32, style, estimate), style.logo(32), style.feed)
             }
             openPrintDialog(receipt)
             return "Elige la impresora de 58 mm en Android y confirma la impresión."
         }
         val bytes = withContext(Dispatchers.Default) {
-            EscPos.ticket(sale, 32, style, estimate, internal58 = true)
+            EscPos.ticket(sale, 32, style, estimate, internal58 = true,labelJob=labelJob)
         }
         when {
             route == SUNMI -> applicationContext.withSunmi { sendSunmi(it, bytes) }

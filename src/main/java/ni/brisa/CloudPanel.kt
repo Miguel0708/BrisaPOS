@@ -206,7 +206,13 @@ class CloudSession(private val ui: Screen) {
         val reports = withContext(Dispatchers.IO) { current?.cached() ?: emptyList() }
         if (client === current) peers = reports
         val updated = withContext(Dispatchers.IO) { ui.d.products() }
-        if (!ui.busy && ui.user != null) ui.products = updated
+        if (!ui.busy && ui.user != null){
+            if(ui.admin && ui.products!=updated){
+                val events=withContext(Dispatchers.IO){ui.d.journal() to ui.d.movements5()}
+                if(ui.admin && !ui.busy){ui.log5=events.first;ui.moves5=events.second}
+            }
+            if(!ui.busy && ui.user!=null)ui.products=updated
+        }
     }
 
     internal fun control(
@@ -287,6 +293,7 @@ class CloudSession(private val ui: Screen) {
 @Composable
 fun Screen.CloudPanel() {
     if (!admin) return
+    if(cloud.connected) OutlinedButton({detail="Equipos vinculados"}){Text("Equipos vinculados")}
     panel(true) {
         title("Google Drive · Brisa POS")
         note(cloud.badge, mint)
@@ -380,7 +387,7 @@ fun Screen.CloudPanel() {
     panel {
         title("Qué se comparte")
         note(
-            "Inventario, recepciones, ventas, devoluciones, gastos y cierres. Los nombres de clientes quedan en esta caja. Consulta Ventas → Todas las cajas. Cada caja cierra por separado. Activa los usuarios compartidos arriba. Las tasas y el diseño de factura se guardan en cada caja."
+            "Inventario, vencimientos, recepciones, ventas, devoluciones, gastos, turnos, importes de cuentas, abonos y cierres. Los nombres de clientes quedan en esta caja. Consulta Ventas → Todas las cajas. Cada caja cierra por separado. Activa los usuarios compartidos arriba. Las tasas y el diseño de factura se guardan en cada caja."
         )
         note(
             "Usa solo equipos de confianza. Sin conexión, cada caja trabaja con su último saldo. Si venden las últimas unidades al mismo tiempo, revisa los faltantes al reconectar.",

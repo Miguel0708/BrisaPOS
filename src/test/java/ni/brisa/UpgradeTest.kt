@@ -73,7 +73,7 @@ class UpgradeTest {
 
         fun open() =
             Room.databaseBuilder(context, Local::class.java, file)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .allowMainThreadQueries()
                 .build()
 
@@ -83,7 +83,7 @@ class UpgradeTest {
             val d = migrated.store()
             check(d.login("ana", "pruebaV1").admin)
             check(!d.login("luz", "pruebaV1").admin)
-            check(migrated.openHelper.readableDatabase.version == 5)
+            check(migrated.openHelper.readableDatabase.version == 6)
             ids = d.products().associate { it.id to it.syncId }
             check(ids.keys == setOf(7L, 13L))
             check(ids.values.none { it.isBlank() } && ids.values.toSet().size == 2)

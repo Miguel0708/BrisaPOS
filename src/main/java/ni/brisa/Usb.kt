@@ -246,6 +246,7 @@ internal object EscPos {
                 line("Equivalente: " + money(s.totalNio))
             }
             line("Pago: " + s.method)
+            if(s.breakdown().isNotBlank()) line(s.breakdown())
             if (!s.returned() && s.method == methods.first()) {
                 line("Recibido: " + amount(s.received))
                 line("Cambio: " + amount(s.received - s.total))
@@ -262,13 +263,14 @@ internal object EscPos {
         style: InvoiceStyle = InvoiceStyle(),
         estimate: Estimate? = null,
         internal58: Boolean = false,
+        labelJob:RollReceipt?=null,
     ): ByteArray {
         require(!internal58 || columns == 32)
-        val rows = rows(s, columns, style, estimate)
+        val rows = labelJob?.rows ?: rows(s, columns, style, estimate)
         val out = ByteArrayOutputStream()
         fun command(vararg bytes: Int) = bytes.forEach { out.write(it) }
         command(27, 64, 27, 97, 1, 27, 69, 1)
-        out.write(style.raster(columns))
+        out.write(if(labelJob!=null)style.raster(columns,labelJob.logo) else style.raster(columns))
         var center = true
         var emphasis = true
         for (row in rows) {
@@ -276,11 +278,11 @@ internal object EscPos {
             if (emphasis != row.bold) command(27, 69, if (row.bold) 1 else 0)
             center = row.centered
             emphasis = row.bold
-            out.write(row.text.toByteArray(Charsets.US_ASCII))
+            out.write(safe(row.text).toByteArray(Charsets.US_ASCII))
             out.write(10)
         }
         command(27, 97, 0)
-        repeat(style.feed.coerceIn(0, 5)) { command(10) }
+        repeat((labelJob?.feed?:style.feed).coerceIn(0, 5)) { command(10) }
         if (!internal58) command(29, 86, 1)
         return out.toByteArray()
     }
@@ -419,6 +421,7 @@ private suspend fun Context.printUsb(
     sale: Sale?,
     columns: Int,
     estimate: Estimate?,
+    labelJob:RollReceipt?,
 ) {
     val usb =
         getSystemService(UsbManager::class.java) ?: throw IOException("USB host no disponible.")
@@ -437,7 +440,7 @@ private suspend fun Context.printUsb(
                         "La impresora está ocupada. Cierra otras aplicaciones de impresión."
                     )
                 try {
-                    val data = EscPos.ticket(sale, columns, invoiceStyle(this@printUsb), estimate)
+                    val data = EscPos.ticket(sale, columns, invoiceStyle(this@printUsb), estimate,labelJob=labelJob)
                     EscPos.sendAll(data) { offset, count ->
                         connection.bulkTransfer(port.output, data, offset, count, 5000)
                     }
@@ -460,8 +463,8 @@ private suspend fun Context.printUsb(
 @Composable internal fun Screen.PrintEstimate(doc: Estimate) = PeripheralPanel(null, doc)
 
 @Composable
-private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
-    val settings = s == null && estimate == null
+internal fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null,labelJob:RollReceipt?=null) {
+    val settings = s == null && estimate == null && labelJob==null
     var profile by remember {mutableStateOf(host.equipment())}
     var printing by remember { mutableStateOf(false) }
     if(settings) EquipmentPanel(profile,!printing) {
@@ -471,12 +474,12 @@ private fun Screen.PeripheralPanel(s: Sale?, estimate: Estimate? = null) {
             profile=it
         }
     }
-    key(profile) { EquipmentDetail(s,estimate,profile,printing){printing=it} }
+    key(profile) { EquipmentDetail(s,estimate,profile,printing,labelJob){printing=it} }
 }
 
 @Composable
-private fun Screen.EquipmentDetail(s: Sale?, estimate: Estimate?,profile:Equipment, sending:Boolean, setSending:(Boolean)->Unit) {
-    val settings = s==null && estimate==null
+private fun Screen.EquipmentDetail(s: Sale?, estimate: Estimate?,profile:Equipment, sending:Boolean, labelJob:RollReceipt?, setSending:(Boolean)->Unit) {
+    val settings = s==null && estimate==null && labelJob==null
     val context = host.applicationContext
     val prefs = remember { context.usbPrefs() }
     var hardware by remember { mutableStateOf(Peripherals(emptyList(), emptyList())) }
@@ -563,7 +566,7 @@ private fun Screen.EquipmentDetail(s: Sale?, estimate: Estimate?,profile:Equipme
         )
     }
     panel {
-        title(if (settings) "Impresora de facturas"
+        title(if(labelJob!=null)"Impresora de etiquetas" else if (settings) "Impresora de facturas"
               else if (estimate != null) "Imprimir cotización" else "Imprimir recibo")
         if (checking) note("Buscando impresora interna…")
         else if (settings) {
@@ -612,7 +615,7 @@ private fun Screen.EquipmentDetail(s: Sale?, estimate: Estimate?,profile:Equipme
             }
         action(
             if (sending) "Enviando…"
-            else if (estimate != null) "Enviar cotización a impresora"
+            else if(labelJob!=null)"Imprimir etiqueta" else if (estimate != null) "Enviar cotización a impresora"
             else if (s == null) "Imprimir prueba" else "Imprimir #" + s.id,
             enabled = available && !checking && !sending,
         ) {
@@ -623,9 +626,9 @@ private fun Screen.EquipmentDetail(s: Sale?, estimate: Estimate?,profile:Equipme
             printScope.launch {
                 try {
                     status = if (route == USB_PRINT) {
-                        context.printUsb(requireNotNull(selected), s, width, estimate)
+                        context.printUsb(requireNotNull(selected), s, width, estimate,labelJob)
                         "Enviado a la impresora USB. Revisa el papel."
-                    } else host.print58(route, s, estimate)
+                    } else host.print58(route, s, estimate,labelJob)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: IOException) {

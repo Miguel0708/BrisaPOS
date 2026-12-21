@@ -1,0 +1,49 @@
+BRISA POS 5.0   |   Guía de actualización
+
+1   Si ya usas Google Drive
+• Sincroniza todas las cajas mientras aún tienen la versión anterior. Haz una copia privada de la hoja y conserva los datos de cada teléfono. No borres filas ni vuelvas a importar el inventario.
+• En la hoja ORIGINAL, abre Extensiones → Apps Script. Guarda una copia del código anterior. Reemplaza el contenido de Código.gs por TODO Brisa-Drive.txt del ZIP y guarda.
+• En Implementar → Administrar implementaciones, selecciona la aplicación web que ya usas. Pulsa el lápiz, elige Nueva versión y pulsa Implementar. Revisa los permisos antes de autorizarlos. Conserva la URL que termina en /exec y la misma clave privada. No crees otro proyecto. No ejecutes check ni doPost.
+• Extrae el ZIP. Instala Brisa-POS-5.0.apk en cada dispositivo con Actualizar. Si Android avisa de una firma distinta, detente y conserva la instalación. Abre Brisa y sincroniza una caja a la vez. Comprueba un SKU conocido y el total de ventas. La pestaña Operaciones Brisa 5.0 la administra el script.
+• Para una tienda nueva, sigue la sección de instalación de LEEME.txt. La nube es opcional. Las operaciones locales se pueden registrar sin internet.
+
+2   Copias y acceso de equipos
+• Tras la primera sincronización, el propietario puede seleccionar activarCopiasDiarias en Apps Script y pulsar Ejecutar una vez. Revisa los permisos. Busca en Mi unidad la hoja “Brisa POS respaldo” con la fecha de hoy. El disparador crea una copia diaria alrededor de las 2 de la mañana, hora de Nicaragua. Comprueba el espacio disponible y administra las copias antiguas en Drive. Se conserva la hoja sincronizada. No se incluyen ventas sin subir, carritos en espera ni ajustes locales.
+• Para administrar equipos, activa los usuarios compartidos según LEEME.txt. Como administrador, abre Ajustes → Nube → Equipos vinculados. Da a cada instalación un nombre diferente, por ejemplo Mostrador y H10. Pulsa Guardar nombre y consultar.
+• Antes de bloquear, verifica que todas las cajas de confianza estén en 5.0 y se hayan sincronizado. El primer bloqueo exige autorización para las instalaciones nuevas y excluye versiones anteriores. Un equipo bloqueado pierde el acceso al servicio en su próxima solicitud. El bloqueo no borra los datos locales ni impide operar sin internet. Protege también el acceso a Google y la clave.
+• Autoriza un equipo pendiente desde otra caja administradora. Si perdiste la única caja autorizada, intenta conectar el equipo nuevo y ejecuta autorizarEquipoDesdeHoja en el editor de la hoja original. Comprueba el identificador antes de autorizar.
+
+3   Caja y cuentas
+• En Caja → Mi turno registra el fondo inicial. Si lo omites cuenta como cero. Al terminar introduce el efectivo contado, revisa la diferencia y confirma. Solo hay un cierre por cajero, dispositivo y día. El cierre del día de administración es independiente y bloquea los movimientos de esa fecha en la caja.
+• En espera conserva una venta con nombre en este dispositivo. No reserva existencias. Para recuperarla vacía el carrito activo y revisa cantidades, descuentos y precios antes de cobrar.
+• En Cobrar elige C$ y Mixto para repartir entre efectivo y transferencia o Crédito para fiar el total a un cliente identificado. En Ventas → Cuentas puedes crear cuentas por cobrar o pagar y registrar abonos en efectivo como administrador. Haz los abonos en la caja de origen. Las demás cajas consultan importes y referencias sincronizados.
+• Efectivo esperado = fondo inicial + ventas cobradas en efectivo, netas de devoluciones + cobros de cuentas − pagos de cuentas − gastos en efectivo. No registres el mismo pago como gasto y abono. Ejemplo con C$ 100 de fondo, C$ 250 en ventas (C$ 80 por transferencia y C$ 20 a crédito), C$ 10 de cobro y C$ 30 de gastos en efectivo. Se esperan C$ 230.
+• Ventas → Panel principal muestra ventas, utilidad, comparación con ayer, gráficas de semana y meses, artículos más vendidos y rendimiento por usuario. La opción «Todas las cajas» usa la última sincronización. Un crédito cuenta como venta y su cobro posterior no es otra venta.
+
+4   Inventario y seguimiento
+• Inventario → Control de stock incluye Vencimientos, Compras, Precios y Etiquetas. Registra la fecha más cercana por producto y actualízala al cambiar de lote. La alerta aparece en Inventario a partir de 30 días antes. Compras estima necesidades a partir de las ventas y del mínimo. El historial de precios local comienza con esta actualización.
+• En Etiquetas, revisa el código de barras o SKU antes de imprimir. Usa una impresora compatible con imágenes. Prueba una etiqueta y léela con ambos escáneres antes de imprimir una serie.
+• En Inventario → Conteo físico, escanea cada unidad o ajusta las cantidades manualmente. Revisa las diferencias antes de confirmar. Solo se corrigen los productos contados. Si cambian las existencias durante el conteo, vuelve a revisarlas.
+• En Ajustes → Actividad consulta las operaciones por usuario de esa caja. Las gráficas y el inventario compartido dependen de la última sincronización correcta. Si dos cajas venden sin conexión, ninguna conoce los cambios pendientes de la otra.
+
+5   Lectores e impresoras
+En Ajustes → Impresoras y USB → Perfil de caja, elige el perfil en cada equipo. Al actualizar, Personalizado conserva los ajustes anteriores. Los otros dos perfiles empiezan con sus propios valores y recuerdan los cambios. Para volver al anterior, pulsa Volver a ajustes personalizados. Cambiar de perfil solo cambia los periféricos y su funcionamiento en este equipo.
+
+5.1   TELÉFONO CON LA PISTOLA Y LA BOLITA
+1. Habilita OTG si tu teléfono lo requiere. Conecta al teléfono el hub USB con los dos lectores por cable. Usa puertos de datos. Si falta energía, utiliza un hub compatible con alimentación externa. En ambos lectores activa USB HID (teclado) y Enter o Tab al final. El manual del lector suele incluir los códigos para hacerlo.
+2. Elige Teléfono + hub. El modo Automático admite todos los teclados externos. Para limitarlo a los dos lectores pulsa Elegir y marca ambos. Así también podrás ver si falta uno en Caja.
+3. Pulsa Probar lectores. Escanea primero con la pistola y fíjate en el ID que cambia. Usa otro código en la bolita. Repite con ambos casi a la vez. Debes ver 2 de 2 con lectura, cada código completo y su contador. Termina la prueba. El carrito y las existencias no cambian.
+4. Pulsa Configurar junto a cada lector, asigna Pistola o Bolita y toca Listo. Para que ambos vendan, selecciona Agregar en Caja y deja ambos en General. Si quieres usar uno solo para ver precios, elige Consultar en ese lector. Las asignaciones individuales prevalecen sobre General. En Inventario solo se busca.
+5. En Caja, prueba un producto con al menos dos unidades. Si dos lectores distintos agregan el mismo código en menos de 0,6 segundos, se suma una sola unidad. Pulsa Sumar 1 si eran dos. La siguiente lectura cierra el aviso. También puedes cambiar la cantidad en el carrito. El filtro es configurable y no bloquea repeticiones con el mismo lector. Si hay varios productos activos con el mismo código, elige el correcto en pantalla.
+6. Vacía el carrito sin cobrar. Desconecta y vuelve a conectar el hub. Revisa los nombres en Caja y repite la prueba. Si Android cambia el identificador al mover el cable, vuelve a seleccionar el lector. Si hay un solo ID prueba cada lector por separado. Si hay dos ID con el mismo descriptor, se identifican por ID durante la lectura pero comparten nombre y función.
+7. Si usas impresora externa, selecciónala y pulsa Imprimir prueba. Para USB ESC/POS selecciona 58 u 80 mm y concede el permiso cuando Android lo solicite.
+
+5.2   POS H10 SIN ACCESORIOS
+1. Elige POS H10. Brisa activa Teclado para el lector integrado y deja los lectores USB apagados inicialmente. En la utilidad de escaneo del fabricante activa una sola salida, teclado con Enter.
+2. Pulsa Probar lector integrado y usa el botón del H10. Comprueba el código. Si el equipo pega texto, toca primero el campo de prueba. Si aparece como teclado USB, activa Automático en Lector de códigos y prueba allí. Para salida por mensajes, usa solo los valores del fabricante y consulta LEEME.txt.
+3. En Lector de códigos elige Agregar en Caja si quieres que cada lectura agregue el producto. De forma inicial ambos perfiles consultan precios.
+4. Coloca papel. Prueba Interna SUNMI si se detecta el servicio compatible. En otro caso usa Imprimir con Android y elige el servicio del fabricante para 58 mm. Pulsa Imprimir prueba. El nombre H10 por sí solo no garantiza un lector, una impresora o servicios compatibles. Algunos equipos requieren el SDK del fabricante.
+
+5.3   GOOGLE DRIVE
+Con el script actualizado y las dos cajas vinculadas, sincroniza cada una. Para un H10 nuevo, el administrador debe tener publicados los usuarios del negocio. Abre Ajustes → Nube → Mostrar QR para vincular en el teléfono. En el primer inicio del H10 elige Conectarse a un negocio existente → Escanear QR → Descargar usuarios e inventario. Si no tiene cámara usa la misma URL /exec y la clave privada. No compartas el QR ni la clave. No importes de nuevo el Excel.
+Sincroniza en ambos y compara el mismo SKU. Comprueba que cada uno mantiene su perfil. Las ventas y existencias se comparten al sincronizar. Sin conexión las cajas pueden vender la misma última unidad. Espera la sincronización antes de vender las últimas existencias desde otro equipo.

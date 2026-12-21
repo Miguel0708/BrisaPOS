@@ -94,6 +94,15 @@ fun ledger(d: Store, device: String): Map<String, String> {
             it.pending,
         )
     }
+    d.journal().filter { it.kind in debtTypes+settlements+listOf("Apertura","Corte","Vencimiento") }.forEach{
+        // Names and customer notes stay local. Reference by immutable account ID.
+        val text=when{
+            it.kind=="Corte" || it.kind=="Vencimiento" -> it.memo
+            it.kind=="Por cobrar" && it.ref.isNotEmpty() -> it.memo
+            else -> ""
+        }
+        add(it.kind,it.uid,it.day,it.actor,it.amount,it.uid,text,it.ref,it.at)
+    }
     return events
 }
 
@@ -102,6 +111,7 @@ internal class Drive(val c: CloudConfig, context: Context) : BusinessCloud {
         validateDrive(c)
     }
 
+    private val app=context.applicationContext
     private val cache =
         context.applicationContext.getSharedPreferences("brisa.reports", Context.MODE_PRIVATE)
     private val client =
@@ -124,7 +134,7 @@ internal class Drive(val c: CloudConfig, context: Context) : BusinessCloud {
     }
 
     internal fun call(body: JSONObject): JSONObject {
-        val payload = body.put("key", c.password).toString()
+        val payload = body.put("key", c.password).put("station",app.tag5()).put("stationName",app.stationName()).toString()
         require(payload.length < 5000000) {
             "La base supera el límite de 5 millones de caracteres."
         }
@@ -203,13 +213,12 @@ fun Screen.combinedReport() {
     panel(true) {
         note("$day · Local y otras cajas · ${cloud.badge}", mint)
         title("Ventas · " + money(local.sumOf { it.totalNio } + tickets.sumOf { it.getLong(4) }))
-        methods.forEach { method ->
+        tenders.forEach { method ->
             Text(
                 method +
                     " · " +
                     money(
-                        local.filter { it.method == method }.sumOf { it.totalNio } +
-                            tickets.filter { it.getString(5) == method }.sumOf { it.getLong(4) }
+                        local.sumOf { it.byMethod(method) } + tickets.sumOf{it.peerSale().byMethod(method)}
                     )
             )
         }
@@ -245,7 +254,10 @@ fun Screen.combinedReport() {
                                 "Tarjeta pendiente",
                             )
                             .forEachIndexed { i, n -> Text(n + " · " + money(a.getLong(7 + i))) }
-                    } else Text(a.getString(6))
+                    } else {
+                        Text(a.getString(6))
+                        if(a.optString(1)=="Venta") Text(a.peerSale().breakdown())
+                    }
                 }
             }
         }

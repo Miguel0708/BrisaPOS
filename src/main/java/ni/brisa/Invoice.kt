@@ -68,8 +68,8 @@ data class InvoiceStyle(
         return Bitmap.createBitmap(result, outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
     }
 
-    fun raster(columns: Int): ByteArray {
-        val b = logo(columns) ?: return ByteArray(0)
+    fun raster(columns: Int, source:Bitmap?=logo(columns)): ByteArray {
+        val b = source ?: return ByteArray(0)
         val stride = b.width / 8
         val out = ByteArrayOutputStream()
         out.write(

@@ -1,10 +1,19 @@
-# Brisa POS 4.4
+# Brisa POS 5.0
 
 Sistema de punto de venta e inventario para Android. Permite vender sin internet, cobrar en córdobas y dólares, registrar gastos y cerrar la caja. En Caja, usa **Cotizar** para mostrar o imprimir un presupuesto y **Cobrar** para registrar una venta.
 
-## Configurar dos cajas en 4.4
+## Novedades de 5.0
 
-Consulta [la guía de instalación y pruebas](CONFIGURAR-4.4.txt). Desde **Ajustes → Impresoras y USB → Perfil de caja** elige **Teléfono + hub** en el teléfono y **POS H10** en el terminal. Personalizado conserva la configuración de versiones anteriores. Los perfiles y los nombres de los lectores se guardan en el dispositivo. El inventario se comparte mediante la sincronización de Drive.
+- Caja incorpora apertura y cierre por cajero, ventas en espera, crédito y pagos mixtos en córdobas.
+- Ventas incluye el panel comparativo, las gráficas por periodo, los resultados por cajero y las cuentas con abonos en efectivo.
+- Inventario permite contar por escáner, imprimir etiquetas Code 128, registrar vencimientos, consultar precios anteriores y planificar compras.
+- En Ajustes puedes revisar la actividad local y gestionar el acceso de los equipos a la nube.
+
+**Si usas Google Drive, actualiza [Brisa-Drive.txt](Brisa-Drive.txt) en la implementación existente**. Conserva la URL y la clave. Sigue [la guía de la versión 5.0](CONFIGURAR-5.0.txt) para activar las copias diarias, autorizar equipos y probar las dos cajas.
+
+## Configurar dos cajas en 5.0
+
+Consulta [la guía de instalación y pruebas](CONFIGURAR-5.0.txt). Desde **Ajustes → Impresoras y USB → Perfil de caja** elige **Teléfono + hub** en el teléfono y **POS H10** en el terminal. Personalizado conserva la configuración de versiones anteriores. Los perfiles y los nombres de los lectores se guardan en el dispositivo. El inventario se comparte mediante la sincronización de Drive.
 
 En el teléfono, nombra los lectores y asigna General, Consultar o Agregar. El filtro predeterminado del perfil Teléfono + hub omite la segunda lectura del mismo código desde un lector diferente en menos de 600 ms al agregar al carrito. Pulsa **Sumar 1** para confirmar una segunda unidad. Si varios productos activos comparten el mismo código, Brisa pide elegir el artículo.
 
@@ -40,7 +49,7 @@ Entra como administrador en Ajustes → Nube → Conexión de esta caja. Cada ca
 6. Si el fabricante indica Bluetooth clásico ESC/POS, vincula el equipo en Android y pulsa Ver Bluetooth vinculado. En Android 12 o posterior autoriza Dispositivos cercanos para ver la lista. Elige solo tu impresora de 58 mm. La lista incluye otros equipos vinculados. Esta opción usa SPP, no Bluetooth LE.
 7. La detección directa requiere el servicio del fabricante. Si tu POS usa un SDK privado o el banco bloquea aplicaciones externas, consulta al proveedor del terminal. Indica la marca y modelo, sin números de serie ni datos de pago. La impresión de Brisa no procesa pagos bancarios ni sustituye la certificación fiscal.
 
-La versión 4.4 usa el SDK com.sunmi:printerlibrary:1.0.24 de Maven Central (Apache 2.0). La integración con el servicio interno se prueba con un dispositivo simulado. Verifica el modelo físico antes de operar en caja. Desde 4.3 se conserva la configuración de Google Drive y la base de datos local.
+Brisa 5.0 usa el SDK com.sunmi:printerlibrary:1.0.24 de Maven Central (Apache 2.0). La integración con el servicio interno se prueba con un dispositivo simulado. Verifica el modelo físico antes de operar en caja. La actualización migra la base local al esquema 6 de Room y conserva los datos.
 
 ## Dos lectores USB en la versión 4.3
 
@@ -81,9 +90,9 @@ Las cotizaciones dejan intactos el inventario y los reportes. No reservan produc
 
 ## Instalación
 
-[Descargar Brisa POS 4.4](https://github.com/Miguel0708/BrisaPOS/releases/tag/v4.4)
+[Descargar Brisa POS 5.0](https://github.com/Miguel0708/BrisaPOS/releases/tag/v5.0)
 
-Extrae el ZIP y abre `Brisa-POS-4.4.apk`. Si ya tienes Brisa, realiza una copia de seguridad y elige **Actualizar** sin desinstalar. Sigue la [guía de actualización](LEEME.txt) para activar los usuarios compartidos. Si ya usas el [script de Google Drive](Brisa-Drive.txt) de 4.2 o posterior, conserva la implementación actual.
+Extrae el ZIP y abre `Brisa-POS-5.0.apk`. Si ya tienes Brisa, sincroniza, realiza una copia de seguridad y elige **Actualizar** sin desinstalar. Consulta [CONFIGURAR-5.0.txt](CONFIGURAR-5.0.txt) para los pasos de Google Drive.
 
 - La plantilla con tres ejemplos ficticios se genera durante la compilación en `build/plantilla/Inventario-Brisa.xlsx`. También se incluye en el ZIP de MediaFire.
 - [Historial de versiones y verificación del APK](CHANGELOG.md)
@@ -100,6 +109,6 @@ El proyecto usa Kotlin, Compose, Material 3, Room y los modelos de ML Kit inclui
 ./gradlew testDebugUnitTest
 ```
 
-En Windows sustituye `./gradlew` por `gradlew.bat`. El APK de prueba se genera en `build/outputs/apk/debug/Brisa-debug.apk`. El paquete es `ni.brisa`, con código de versión 15. La compilación de prueba usa la clave local de depuración con depuración de la aplicación desactivada. Una compilación realizada en otro equipo con una clave distinta no puede reemplazar la versión entregada.
+En Windows sustituye `./gradlew` por `gradlew.bat`. El APK de prueba se genera en `build/outputs/apk/debug/Brisa-debug.apk`. El paquete es `ni.brisa`, con código de versión 16. La compilación de prueba usa la clave local de depuración con depuración de la aplicación desactivada. Una compilación realizada en otro equipo con una clave distinta no puede reemplazar la versión entregada.
 
 Las pruebas cubren la migración, las ventas, las monedas, los roles, el flujo de interfaz, las hojas de cálculo, el análisis de etiquetas, los datos ESC/POS, la lectura HID y la combinación entre bases Room. La integración HTTPS opcional usa el servidor de prueba descrito en **davcheck/README.md**. Para operar en una tienda, verifica primero la cámara, la impresora, el lector, el hub y la cuenta de Google Drive con tus equipos.

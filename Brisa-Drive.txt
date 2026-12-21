@@ -1,4 +1,4 @@
-// Brisa POS 4.2 · Pegar en Extensiones > Apps Script de una hoja privada.
+// Brisa POS 5.0 · Pegar en Extensiones > Apps Script de una hoja privada.
 const HEAD = ['SKU','Nombre','Categoría','Código de barras','Costo C$','Precio C$','Existencias','Stock mínimo']
 const META = '_Brisa32'
 const TABLES = ['Ventas','Gastos','Cierres']
@@ -36,6 +36,8 @@ function doPost(e) {
     const p=PropertiesService.getScriptProperties().getProperties()
     check(p.key && q.key===p.key,'Clave incorrecta. Ejecuta prepararBrisa y revisa la clave.')
     check(lock.tryLock(15000),'Otra caja está actualizando. Reintenta.')
+    const stations=station5(PropertiesService.getScriptProperties(),q)
+    if(q.op==='devices5') return out(devices5(SpreadsheetApp.openById(p.file),q,stations,PropertiesService.getScriptProperties()))
     if(q.op==='team' || q.op==='publish') return out(team40(SpreadsheetApp.openById(p.file),q))
     return out(sync(SpreadsheetApp.openById(p.file),p.tab,q))
   } catch(err) {return out({ok:false,error:String(err.message).slice(0,220)})}
@@ -139,21 +141,33 @@ function grid(s,values,clear) {
 }
 function display(ss,tab,b) {
   const reports=[
-    [['Caja','Fecha','Usuario','Venta C$','Método','Detalle','Moneda','Importe','Ticket']],
+    [['Caja','Fecha','Usuario','Venta C$','Método','Detalle','Moneda','Importe','Ticket','Efectivo C$','Transferencia C$','Crédito C$']],
     [['Caja','Día','Usuario','Gasto C$','Categoría','Nota']],
     [['Caja','Día','Usuario','Venta C$','Balance','Efectivo','BAC','LAFISE','Banpro','Billetera','Gastos','Pendiente']]
   ]
+  const finance=[['Caja Brisa','Día','Usuario','Operación','Importe C$','ID','Referencia','Detalle']]
   const incoming=[['Caja Brisa','Fecha','Usuario','Proveedor','Factura','Producto','Cantidad','Costo unitario C$','Importe C$']]
   for(const value of Object.values(b.events||{})) {
     const [box,type,day,actor,n,description,...rest]=JSON.parse(value)
     const base=[box,typeof day==='number'?new Date(day):day,actor,n/100,description]
-    if(type==='Venta') reports[0].push([...base,rest[0],rest[1],rest[2]/100,rest[3]])
+    if(type==='Venta') {
+      const cash=description==='Efectivo'?n:['Mixto','Crédito'].includes(description)?Number(rest[4]||0):0
+      const transfer=description==='Mixto'?n-cash:description==='Transferencia'?n:0
+      reports[0].push([...base,rest[0],rest[1],rest[2]/100,rest[3],cash/100,transfer/100,description==='Crédito'?(n-cash)/100:0])
+    }
+    if(['Por cobrar','Por pagar','Cobro','Pago','Nota de crédito','Apertura','Corte','Vencimiento'].includes(type))
+      finance.push([box,day,actor,type,n/100,description,rest[1],rest[0]])
     if(type==='Recepción') {
       const lines=JSON.parse(rest[3])
       for(const row of lines) incoming.push([box,new Date(rest[1]),actor,description,rest[2],row[2],row[3],row[4]/100,row[7]/100])
     }
     if(type==='Gasto') reports[1].push([...base,rest[0]])
     if(type==='Cierre') reports[2].push([...base,...rest.slice(1).map(v=>v/100)])
+  }
+  if(finance.length>1) {
+    const name='Operaciones Brisa 5.0'
+    const dest=ss.getSheetByName(name)||ss.insertSheet(name)
+    if(!dest.getLastRow() || dest.getRange('A1').getValue()==='Caja Brisa') grid(dest,finance,true)
   }
   if(incoming.length>1) {
     const name='Recepciones Brisa 4.2'
@@ -228,4 +242,85 @@ function team40(ss,q) {
   tab.getRange('A1').setValue(value)
   SpreadsheetApp.flush()
   return {ok:true,rev}
+}
+
+// Solo se conserva el identificador derivado. Se comprueba antes de leer o escribir.
+// La instalación anterior puede actualizarse gradualmente hasta el primer bloqueo.
+function station5(props,q) {
+  const locked=props.getProperty('strict5')==='1'
+  if(!q.station) {
+    check(!locked && q.op!=='devices5','Instala Brisa POS 5.0 y solicita autorización al administrador.')
+    return null
+  }
+  check(/^[0-9a-f-]{36}$/.test(q.station),'Identificador de caja inválido.')
+  const bytes=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,q.station,Utilities.Charset.UTF_8)
+  const key=Utilities.base64EncodeWebSafe(bytes).slice(0,32)
+  const prop='unit5_'+key
+  const raw=props.getProperty(prop)
+  if(!raw) check(Object.keys(props.getProperties()).filter(x=>x.startsWith('unit5_')).length<250,'Límite de instalaciones. Consulta al propietario.')
+  const now=Date.now()
+  const row=raw?JSON.parse(raw):{id:key,status:locked?'Pendiente':'Activo'}
+  const name=String(q.stationName||'Caja').slice(0,40)
+  if(!row.at || now-row.at>300000 || row.name!==name) {
+    row.name=name
+    row.at=now
+    props.setProperty(prop,JSON.stringify(row))
+  }
+  check(row.status==='Activo',row.status==='Pendiente'?'Equipo pendiente. Autorízalo en Equipos vinculados.':'El administrador desconectó esta caja de la nube.')
+  return key
+}
+
+function devices5(ss,q,self,props){
+  const sheet=ss.getSheetByName('_Cuentas40')
+  const data=sheet && sheet.getRange('A1').getValue()
+  check(data && q.proof,'Activa Usuarios compartidos.')
+  const proof=Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,q.proof,Utilities.Charset.UTF_8))
+  check(JSON.parse(data).admins.includes(proof),'Se necesita un administrador con permiso de gestión de usuarios.')
+  if(q.target) {
+    check(q.target!==self && /^[A-Za-z0-9_-]{32}$/.test(q.target) && typeof q.block==='boolean','Revisa el equipo.')
+    const prop='unit5_'+q.target
+    const row=JSON.parse(props.getProperty(prop)||'null')
+    check(row && row.id===q.target,'No existe esta caja.')
+    if(q.block) props.setProperty('strict5','1')
+    row.status=q.block?'Bloqueado':'Activo'
+    props.setProperty(prop,JSON.stringify(row))
+  }
+  const all=props.getProperties()
+  return {ok:true,self,devices:Object.keys(all).filter(k=>k.startsWith('unit5_')).map(k=>JSON.parse(all[k])),backup:Number(all.lastCopy5||0)}
+}
+
+// Solo el propietario ejecuta estas funciones en el editor de la hoja original.
+function autorizarEquipoDesdeHoja(){
+  const props=PropertiesService.getScriptProperties()
+  const ui=SpreadsheetApp.getUi()
+  const list=Object.entries(props.getProperties()).filter(([k])=>k.startsWith('unit5_')).map(([k,v])=>JSON.parse(v)).filter(x=>x.status!=='Activo')
+  if(!list.length)return ui.alert('No hay equipos pendientes o bloqueados.')
+  const menu=list.map(x=>x.id.slice(0,8)+' · '+x.name+' · '+x.status).join('\n')
+  const response=ui.prompt('Autorizar equipo de confianza','Escribe sus 8 caracteres.\n'+menu,ui.ButtonSet.OK_CANCEL)
+  if(response.getSelectedButton()!==ui.Button.OK)return
+  const found=list.filter(x=>x.id.slice(0,8)===response.getResponseText().trim())
+  check(found.length===1,'Identificador inválido.')
+  const row=found[0]
+  row.status='Activo'
+  props.setProperty('unit5_'+row.id,JSON.stringify(row))
+}
+function copiaDiariaBrisa(){
+  const lock=LockService.getScriptLock()
+  lock.waitLock(30000)
+  try{
+    const props=PropertiesService.getScriptProperties()
+    const file=props.getProperty('file')
+    check(file,'Ejecuta prepararBrisa en la hoja original.')
+    const ss=SpreadsheetApp.openById(file)
+    const stamp=Utilities.formatDate(new Date(),ss.getSpreadsheetTimeZone(),'yyyy-MM-dd')
+    if(props.getProperty('dateCopy5')===stamp)return
+    check(ss.getSheetByName(META).getRange('A1').getValue()==='LISTO','Sincroniza antes de crear la copia.')
+    const backup=ss.copy('Brisa POS respaldo '+stamp)
+    props.setProperties({lastCopy5:String(Date.now()),dateCopy5:stamp,lastFile5:backup.getId()})
+  }finally{lock.releaseLock()}
+}
+function activarCopiasDiarias(){
+  copiaDiariaBrisa()
+  if(!ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='copiaDiariaBrisa'))
+    ScriptApp.newTrigger('copiaDiariaBrisa').timeBased().everyDays(1).atHour(2).inTimezone('America/Managua').create()
 }

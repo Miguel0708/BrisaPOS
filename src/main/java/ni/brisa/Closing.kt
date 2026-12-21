@@ -31,13 +31,14 @@ data class DayClose(
     val wallet: Long,
     val pending: Long,
     @ColumnInfo(defaultValue = "0") val spent: Long = 0,
+    @ColumnInfo(defaultValue = "0") val adjustment: Long = 0,
 ) {
     fun deposits() = bac + lafise + banpro + wallet
 
     fun counted() = cash + deposits()
 
     fun balance(): String {
-        val delta = counted() + pending + spent - expected
+        val delta = counted() + pending + spent - expected - adjustment
         return when {
             delta < 0 -> "Faltan " + money(-delta)
             delta > 0 -> "Sobran " + money(delta)
@@ -98,9 +99,15 @@ fun Screen.closingPanel() {
     val card = rows.filter { it.method == "Tarjeta" }.sumOf { it.totalNio }.coerceAtLeast(0)
     val valid = amounts.all { it in 0..MAX_COUNT } && amounts.last() <= card
     val outgoing = dailyExpenses()
+    val flow = log5.daily(key).cashFlow()
     val entry =
-        saved ?: reconcile(me, key, rows, amounts).copy(spent = outgoing.sumOf { it.amount })
-    val due = cashDue(rows, entry.spent)
+        saved
+            ?: reconcile(me, key, rows, amounts)
+                .copy(
+                    spent = outgoing.sumOf { it.amount },
+                    adjustment = flow - rows.sumOf { it.byMethod(CREDIT) },
+                )
+    val due = cashDue(rows, entry.spent) + flow
     panel(true) {
         note("$label · ${entry.tickets} ventas en este dispositivo", mint)
         title("Ventas netas · ${money(entry.expected)}")
@@ -110,22 +117,19 @@ fun Screen.closingPanel() {
                     money(-rows.filter { it.returned() }.sumOf { it.totalNio }),
                 mint,
             )
-        methods.forEach { m ->
-            Text("$m   ${money(rows.filter { it.method == m }.sumOf { it.totalNio })}")
-        }
+        tenders.forEach { m -> Text("$m   ${money(rows.sumOf { it.byMethod(m) })}") }
         if (saved != null) note("Cerró ${saved.actor} · ${date(saved.at)}", mint)
     }
     panel {
         title("Dinero en efectivo")
         Text("Venta neta   ${money(entry.expected)}")
+        Text("Fondo + cobros − pagos   " + money(flow))
         Text("− Gastos   ${money(entry.spent)}")
         categories.forEach { c ->
             val subtotal = outgoing.filter { it.category == c }.sumOf { it.amount }
             if (subtotal > 0) note("$c · ${money(subtotal)}")
         }
-        methods.drop(1).forEach { m ->
-            Text("− $m   " + money(rows.filter { it.method == m }.sumOf { it.totalNio }))
-        }
+        tenders.drop(1).forEach { m -> Text("− $m   " + money(rows.sumOf { it.byMethod(m) })) }
         HorizontalDivider()
         title("Total efectivo esperado · " + money(due))
         if (valid) {
@@ -144,7 +148,7 @@ fun Screen.closingPanel() {
         title("Recuento en C$")
         if (saved == null)
             note(
-                "Cuenta solo dinero de estas ventas, sin fondo inicial. Convierte los dólares a C$. Escribe 0 si no hay efectivo. Los demás campos vacíos cuentan como cero."
+                "Incluye el fondo inicial y los abonos recibidos. Convierte los dólares a C$. Escribe 0 si no hay efectivo. Los demás campos vacíos cuentan como cero."
             )
         names.forEachIndexed { i, name ->
             if (i == 1) title("Depósitos recibidos")
@@ -172,7 +176,7 @@ fun Screen.closingPanel() {
             title(money(entry.deposits()))
             Text("Efectivo + depósitos   ${money(entry.counted())}")
             Text(
-                "Esperado sin gastos ni pendientes   ${money(entry.expected-entry.spent-entry.pending)}"
+                "Esperado sin gastos ni pendientes   ${money(entry.expected+entry.adjustment-entry.spent-entry.pending)}"
             )
             HorizontalDivider()
             title(entry.balance())

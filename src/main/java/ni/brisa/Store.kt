@@ -5,6 +5,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import java.math.RoundingMode
 import java.security.*
+import java.time.LocalDate
 import java.util.Locale
 import java.util.UUID
 import javax.crypto.SecretKeyFactory
@@ -147,8 +148,10 @@ internal fun digest(password: String, salt: ByteArray) =
             Exchange::class,
             Replica::class,
             Mirror::class,
+            Entry5::class,
+            Wait5::class,
         ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class Local : RoomDatabase() {
@@ -157,6 +160,133 @@ abstract class Local : RoomDatabase() {
 
 @Dao
 abstract class Store {
+    @Query("SELECT * FROM Entry5 ORDER BY at DESC,rowid DESC") abstract fun journal(): List<Entry5>
+
+    @Insert abstract fun addEvent(row: Entry5)
+
+    @Query("SELECT * FROM Wait5 WHERE actor=:actor ORDER BY at DESC")
+    abstract fun waits(actor: String): List<Wait5>
+
+    @Insert protected abstract fun addWait(row: Wait5)
+
+    @Query("DELETE FROM Wait5 WHERE uid=:id AND actor=:actor")
+    protected abstract fun dropWait(id: String, actor: String): Int
+
+    @Query("SELECT * FROM Movement ORDER BY id DESC") abstract fun movements5(): List<Movement>
+
+    @Transaction
+    open fun hold(actor: String, row: Wait5) {
+        permit(actor, false)
+        require(actor == row.actor && row.label.isNotBlank() && row.contents().isNotEmpty())
+        row.contents().forEach { (id, n, b) ->
+            require(product(id)?.archived == false && n > 0 && b in 0..10000)
+        }
+        addWait(row)
+    }
+
+    @Transaction
+    open fun discard(actor: String, id: String) {
+        permit(actor, false)
+        require(dropWait(id, actor) == 1) { "Venta en espera ya recuperada." }
+    }
+
+    @Transaction
+    open fun shift(actor: String, key: String, opening: Boolean, value: Long, shown: ShiftTotals) {
+        permit(actor, false)
+        require(value in 0..MAX_COUNT && LocalDate.parse(key) <= LocalDate.now())
+        editable(actor, key)
+        val log = journal()
+        val actual = shiftTotals(actor, key, sales(), expenses(), log)
+        require(actual == shown) { "Cambió el saldo. Vuelve a revisar." }
+        if (opening) {
+            require(
+                key == todayKey() &&
+                    log.none { it.actor == actor && it.kind == "Apertura" && it.day == key }
+            ) {
+                "Ya se registró la apertura."
+            }
+            addEvent(Entry5("Apertura", actor, value, day = key))
+        } else {
+            require(waits(actor).isEmpty()) { "Resuelve tus ventas en espera antes de cerrar." }
+            addEvent(
+                Entry5(
+                    "Corte",
+                    actor,
+                    value,
+                    label = "Efectivo contado",
+                    memo =
+                        "Ventas ${money(actual.sales)} · Esperado ${money(actual.expected)} · Diferencia ${money(value-actual.expected)}",
+                    day = key,
+                )
+            )
+        }
+    }
+
+    @Transaction
+    open fun debt(
+        actor: String,
+        kind: String,
+        name: String,
+        amount: Long,
+        memo: String,
+        uid: String,
+    ) {
+        permit(actor)
+        require(
+            kind in debtTypes && name.isNotBlank() && amount in 1..MAX_COUNT && uid.isNotBlank()
+        )
+        editable(actor, todayKey())
+        addEvent(Entry5(kind, actor, amount, name.trim(), memo = memo.trim(), uid = uid))
+    }
+
+    @Transaction
+    open fun settle(actor: String, uid: String, amount: Long, expected: Long, token: String) {
+        permit(actor)
+        editable(actor, todayKey())
+        val log = journal()
+        val row = log.single { it.uid == uid && it.kind in debtTypes }
+        require(expected == log.balanceOf(row) && amount in 1..expected) {
+            "Revisa el abono y el saldo pendiente."
+        }
+        addEvent(
+            Entry5(
+                if (row.kind == "Por cobrar") "Cobro" else "Pago",
+                actor,
+                amount,
+                row.label,
+                uid,
+                uid = token,
+            )
+        )
+    }
+
+    @Transaction
+    open fun expiry(actor: String, id: Long, date: String) {
+        permit(actor)
+        val p = requireNotNull(product(id))
+        if (date.isNotEmpty()) LocalDate.parse(date)
+        addEvent(Entry5("Vencimiento", actor, label = p.name, ref = p.syncId, memo = date))
+    }
+
+    @Transaction
+    open fun physical(actor: String, rows: Map<Long, Pair<Int, Int>>) {
+        permit(actor)
+        require(rows.isNotEmpty())
+        rows.forEach { (id, values) ->
+            val p = requireNotNull(product(id))
+            require(p.stock == values.first && !p.archived) {
+                "Cambió ${p.name}. Repite el conteo de ese producto."
+            }
+            adjust(
+                actor,
+                id,
+                "Corrección",
+                values.second,
+                "Conteo físico · Antes ${p.stock}, ahora ${values.second}",
+            )
+        }
+    }
+
     @Query("DELETE FROM Account") abstract fun clearAccounts()
 
     @Transaction
@@ -191,7 +321,7 @@ abstract class Store {
         permit(e.actor)
         require(e.id == 0L && e.category in categories && e.amount in 1..MAX_COUNT)
         require(!java.time.LocalDate.parse(e.day).isAfter(java.time.LocalDate.now()))
-        require(closed(e.day) == null) { "Día cerrado" }
+        editable(e.actor, e.day)
         require(expenses().filter { it.day == e.day }.sumOf { it.amount } <= MAX_COUNT - e.amount)
         addExpense(e)
     }
@@ -232,9 +362,14 @@ abstract class Store {
             amounts.last() <=
                 rows.filter { it.method == "Tarjeta" }.sumOf { it.totalNio }.coerceAtLeast(0)
         )
+        val log = journal().daily(day)
+        val adjustment = log.cashFlow() - rows.sumOf { it.byMethod(CREDIT) }
         insertClose(
             reconcile(actor, day, rows, amounts)
-                .copy(spent = expenses().filter { it.day == day }.sumOf { it.amount })
+                .copy(
+                    spent = expenses().filter { it.day == day }.sumOf { it.amount },
+                    adjustment = adjustment,
+                )
         )
     }
 
@@ -271,6 +406,7 @@ abstract class Store {
             "Usa entre 1 y 9999.9999 C$ por dólar, con hasta 4 decimales"
         }
         putExchange(Exchange(rate = rate))
+        audit(actor, "Tipo de cambio · " + rateText(rate))
     }
 
     @Query(
@@ -283,6 +419,7 @@ abstract class Store {
     // Called by the validated inventory merge inside a Room transaction.
     fun importPeer(p: Product, previous: Product?, source: String) {
         val id = putProduct(p)
+        productChange(source, p, previous)
         val delta = p.stock - (previous?.stock ?: 0)
         if (previous == null || delta != 0)
             record(Movement(id, delta, "Inventario compartido", source))
@@ -321,6 +458,10 @@ abstract class Store {
         putAccount(
             Account(name, old?.admin ?: admin, salt, digest(password, salt), old?.active ?: true)
         )
+        audit(
+            actor ?: name,
+            (if (reset) "Restableció contraseña · " else "Crear usuario · ") + name,
+        )
     }
 
     @Transaction
@@ -329,6 +470,7 @@ abstract class Store {
         require(actor != name) { "No puedes desactivar tu cuenta" }
         val a = account(name)!!
         putAccount(a.copy(active = !a.active))
+        audit(actor, (if (a.active) "Desactivar · " else "Activar · ") + name)
     }
 
     @Transaction
@@ -352,6 +494,7 @@ abstract class Store {
         }
         require(!duplicate(p.id, p.sku, p.code)) { "SKU o código ya registrado" }
         val id = putProduct(p)
+        productChange(actor, p, old)
         if (old == null) record(Movement(id, p.stock, "Inventario inicial", actor))
     }
 
@@ -393,7 +536,7 @@ abstract class Store {
         receipt(token)?.let {
             return it
         }
-        require(cart.isNotEmpty() && method in methods) { "Revisa el carrito" }
+        require(cart.isNotEmpty() && method in paymentTypes) { "Revisa el carrito" }
         require(customer.length <= 120 && customer.none { it.isISOControl() })
         require(discounts.keys.all { it in cart }) { "Revisa los descuentos" }
         var total = 0L
@@ -414,8 +557,20 @@ abstract class Store {
             require(rate > 0 && exchange() == rate) { "Revisa el tipo de cambio antes de cobrar" }
         val due = if (inUsd) usd(total, rate) else total
         require(due > 0) { "El monto es menor de un centavo" }
-        val received = if (method == methods.first()) cash else due
-        require(received >= due) { "Efectivo insuficiente" }
+        require(!inUsd || method in methods) { "Crédito y pago mixto se registran en córdobas." }
+        val received =
+            when (method) {
+                MIXED ->
+                    cash.also {
+                        require(it in 1 until due) { "Indica la parte exacta en efectivo." }
+                    }
+                CREDIT ->
+                    0L.also {
+                        require(customer.isNotBlank()) { "Escribe el nombre para el crédito." }
+                    }
+                "Efectivo" -> cash.also { require(it >= due) { "Efectivo insuficiente" } }
+                else -> due
+            }
         val local = if (inUsd) nio(due, rate) else total
         val detail =
             lines.joinToString("\n") { it.label() } +
@@ -434,10 +589,22 @@ abstract class Store {
                 client = customer.trim().replace(Regex("""\s+"""), " "),
                 parts = packParts(allocate(lines, due, local)),
             )
-        require(closed(stamp(s.date).toLocalDate().toString()) == null) {
-            "La caja de hoy está cerrada. Podrás vender mañana."
-        }
+        editable(actor, s.dayOf().toString())
         val number = issue(s)
+        if (method == CREDIT)
+            addEvent(
+                Entry5(
+                    "Por cobrar",
+                    actor,
+                    local,
+                    s.client,
+                    token,
+                    "Factura #$number",
+                    s.dayOf().toString(),
+                    s.date,
+                )
+            )
+        waits(actor).find { it.uid == token }?.let { discard(actor, it.uid) }
         cart.forEach { (id, n) ->
             val p = product(id)!!
             putProduct(p.copy(stock = p.stock - n))
@@ -523,13 +690,24 @@ abstract class Store {
         require(p.syncId == row.key && p.stock.toLong() + qty <= 999999L) {
             "Revisa las existencias."
         }
+        val debt =
+            if (sale.method == CREDIT)
+                journal().single { it.kind == "Por cobrar" && it.ref == sale.token }
+            else null
+        val offset = if (debt == null) 0L else minOf(portion.local, journal().balanceOf(debt))
+        val cashBack =
+            when (sale.method) {
+                MIXED -> minOf(portion.local, sale.received + refunds(number).sumOf { it.received })
+                CREDIT -> portion.local - offset
+                else -> 0L
+            }
         val ret =
             Sale(
                 token,
                 actor,
                 sale.method,
                 -portion.paid,
-                0,
+                -cashBack,
                 "Devolución de factura #$number\n${portion.qty} × ${row.name}\nMotivo · ${reason.trim()}",
                 currency = sale.currency,
                 rate = sale.rate,
@@ -538,7 +716,19 @@ abstract class Store {
                 origin = number,
                 parts = packParts(listOf(portion)),
             )
-        require(closed(ret.dayOf().toString()) == null) { "La caja de hoy está cerrada." }
+        editable(actor, ret.dayOf().toString())
+        if (offset > 0)
+            addEvent(
+                Entry5(
+                    "Nota de crédito",
+                    actor,
+                    offset,
+                    sale.client,
+                    debt!!.uid,
+                    "Devolución #$number",
+                    ret.dayOf().toString(),
+                )
+            )
         val id = issue(ret)
         putProduct(p.copy(stock = p.stock + qty))
         record(Movement(productId, qty, "Devolución #$id · Venta #$number · $reason", actor))
@@ -583,6 +773,7 @@ abstract class Store {
                     }
                 require(p.stock.toLong() + q <= 999999) { "Demasiadas unidades de ${p.name}." }
                 val stored = requireNotNull(product(id))
+                productChange(actor, stored.copy(cost = cost), stored)
                 putProduct(stored.copy(cost = cost, stock = stored.stock + q))
                 record(Movement(id, q, "Recepción · $vendor · $ref", actor, now))
                 Part(id, p.syncId, p.name, q, cost, cost)

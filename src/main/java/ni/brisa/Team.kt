@@ -11,7 +11,7 @@ import android.content.Context
 private fun ByteArray.enc()=Base64.getEncoder().encodeToString(this)
 private fun String.dec()=Base64.getDecoder().decode(this)
 private fun String.sha()=MessageDigest.getInstance("SHA-256").digest(toByteArray())
-private fun Account.proof(pw:String)=digest(pw,salt+"Brisa/admin/4".toByteArray()).enc()
+internal fun Account.proof(pw:String)=digest(pw,salt+"Brisa/admin/4".toByteArray()).enc()
 internal fun Account.validFor(a:Account?)=a!=null && a.active && name==a.name && admin==a.admin && hash.contentEquals(a.hash)
 
 internal data class Directory(val hub:String,val rev:String,val list:List<Account>,val auth:Map<String,String>) {
@@ -133,6 +133,7 @@ class Team(private val ui:Screen) {
         val reply=cloud.call(JSONObject().put("op","publish").put("proof",proof).put("admins",JSONArray(admins))
             .put("rev",old.rev).put("hub",old.hub).put("data",next.encode(cloud.c.password)))
         install(next.copy(rev=reply.getString("rev")))
+        d.audit(actor.name,"Usuarios compartidos · "+when(op){"new"->"Alta";"reset"->"Contraseña";"toggle"->"Cambio de acceso";else->"Publicación"}+" "+n)
         if(actor.name==n) ui.signOut()
     }
 }

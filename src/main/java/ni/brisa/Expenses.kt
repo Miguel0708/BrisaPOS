@@ -58,7 +58,7 @@ val MIGRATION_3_4 =
     }
 
 fun cashDue(rows: List<Sale>, spent: Long) =
-    rows.filter { it.method == "Efectivo" }.sumOf { it.totalNio } - spent
+    rows.sumOf { it.byMethod("Efectivo") } - spent
 
 fun Screen.dailyExpenses() = expenses.filter { it.day == day.toString() }
 
